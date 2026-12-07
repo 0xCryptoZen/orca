@@ -3,21 +3,19 @@ import type { OrchestrationDb } from '../../orchestration/db/orchestration-db'
 import { rebindRestartedWorkerTerminal } from '../../orchestration/db/worker-dispatch/worker-restart-resume'
 
 type WorkerHold = { dispatchId: string; handle: string; fail: (() => void) | null }
-export function holdWorkerDispatchForPaneRestart(
-  host: {
-    db: OrchestrationDb | null
-    handleByPtyId: ReadonlyMap<string, string>
-    getAuthority: (
-      h: string
-    ) => { paneKey: string | null; processIncarnation: string | null; hostScope?: unknown } | null
-    getPaneKey: (h: string) => string | null
-    getInc: (h: string) => string | null
-    holds: Map<string, WorkerHold>
-  },
-  ptyId: string,
+export function holdWorkerDispatchForPaneRestart(host: {
+  db: OrchestrationDb | null
+  handleByPtyId: ReadonlyMap<string, string>
+  getAuthority: (
+    h: string
+  ) => { paneKey: string | null; processIncarnation: string | null; hostScope?: unknown } | null
+  getPaneKey: (h: string) => string | null
+  getInc: (h: string) => string | null
+  holds: Map<string, WorkerHold>
+  ptyId: string
   ownPaneKey: string
-) {
-  const { db, holds } = host
+}) {
+  const { db, holds, ptyId, ownPaneKey } = host
   const oldHandle = host.handleByPtyId.get(ptyId)
   const dispatch =
     db && oldHandle ? db.getActiveDispatchForTerminal(oldHandle, ownPaneKey) : undefined

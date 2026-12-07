@@ -48,7 +48,6 @@ function ptyRecord(
     ...overrides
   }
 }
-
 function testSettings(
   overrides: Partial<AccountSwitchSettings> = {}
 ): AccountSwitchSettings & ClaudeProfileRouterSettings {
@@ -67,7 +66,6 @@ function testSettings(
     ...overrides
   }
 }
-
 function savedAccount(id: string, email: string, managedAuthPath: string): ClaudeManagedAccount {
   return {
     id,
@@ -79,7 +77,6 @@ function savedAccount(id: string, email: string, managedAuthPath: string): Claud
     updatedAt: NOW - 60_000
   }
 }
-
 function summaryAccount(id: string, email: string, home: string): ClaudeManagedAccountSummary {
   return { ...savedAccount(id, email, home), home }
 }
@@ -90,6 +87,7 @@ function claudeRow(overrides: {
   stateStartedAt?: number
   sessionId?: string
   transcriptPath?: string
+  executionHost?: 'shared'
 }): AgentStatusIpcPayload {
   return {
     agentType: 'claude',
@@ -99,6 +97,7 @@ function claudeRow(overrides: {
     connectionId: null,
     receivedAt: overrides.stateStartedAt ?? STOP_AT,
     stateStartedAt: overrides.stateStartedAt ?? STOP_AT,
+    ...(overrides.executionHost ? { executionHost: overrides.executionHost } : {}),
     providerSession: {
       key: 'session_id',
       id: overrides.sessionId ?? 'sess-1',
@@ -121,7 +120,12 @@ function paneCandidate(
   paneKey: string,
   sessionId: string,
   transcriptPath: string,
-  extra: { message?: string; isWsl?: boolean; heldByAgentTeams?: boolean } = {}
+  extra: {
+    message?: string
+    isWsl?: boolean
+    heldByAgentTeams?: boolean
+    executionHost?: 'shared'
+  } = {}
 ): ClaudeTerminalCutCandidate {
   return {
     pty: ptyRecord({ ptyId, ...(extra.isWsl ? { isWsl: true } : {}) }),
@@ -129,7 +133,8 @@ function paneCandidate(
     row: claudeRow({
       sessionId,
       transcriptPath,
-      ...(extra.message ? { message: extra.message } : {})
+      ...(extra.message ? { message: extra.message } : {}),
+      ...(extra.executionHost ? { executionHost: extra.executionHost } : {})
     }),
     session: { key: 'session_id', id: sessionId, transcriptPath },
     heldByAgentTeams: extra.heldByAgentTeams ?? false
@@ -153,35 +158,28 @@ describe('terminal-usage-limit-cuts', () => {
     }
     const transcriptA = `${acctA}/projects/repo/sess-1.jsonl`
     const validPane = paneCandidate('pty-valid', 'tab-1:leaf-1', 'sess-1', transcriptA)
-    const pooledPane = paneCandidate(
-      'pty-pooled',
-      'tab-2:leaf-2',
-      'sess-pooled',
-      `${acctA}/projects/repo/sess-pooled.jsonl`,
-      {
-        message:
-          'All available accounts have exhausted a shared session or weekly usage limit. Earliest reset at 2026-12-08T00:00:00Z.'
-      }
-    )
-    const ownFolderPane = paneCandidate(
-      'pty-own',
-      'tab-3:leaf-3',
-      'sess-own',
-      '/tmp/custom-claude/projects/repo/sess-own.jsonl'
-    )
-    const wslPane = paneCandidate('pty-wsl', 'tab-4:leaf-4', 'sess-wsl', transcriptA, {
-      isWsl: true
-    })
-    const teamPane = paneCandidate(
-      'pty-team',
-      'tab-5:leaf-5',
-      'sess-team',
-      `${acctA}/projects/repo/sess-team.jsonl`,
-      { heldByAgentTeams: true }
-    )
-
     const cuts = collectClaudeTerminalUsageLimitCuts({
-      panes: [validPane, pooledPane, ownFolderPane, wslPane, teamPane],
+      panes: [
+        validPane,
+        paneCandidate(
+          'pty-pooled',
+          'tab-2:leaf-2',
+          'sess-pooled',
+          `${acctA}/projects/repo/p.jsonl`,
+          {
+            message:
+              'All available accounts have exhausted a shared session or weekly usage limit. Earliest reset at 2026-12-08T00:00:00Z.'
+          }
+        ),
+        paneCandidate('pty-own', 'tab-3:leaf-3', 'sess-own', '/tmp/custom/projects/repo/o.jsonl'),
+        paneCandidate('pty-wsl', 'tab-4:leaf-4', 'sess-wsl', transcriptA, { isWsl: true }),
+        paneCandidate('pty-team', 'tab-5:leaf-5', 'sess-team', `${acctA}/projects/repo/t.jsonl`, {
+          heldByAgentTeams: true
+        }),
+        paneCandidate('pty-tmux', 'tab-6:leaf-6', 'sess-tmux', `${acctA}/projects/repo/x.jsonl`, {
+          executionHost: 'shared'
+        })
+      ],
       saved,
       host,
       isWorkspaceAsleep: () => false,
@@ -193,11 +191,7 @@ describe('terminal-usage-limit-cuts', () => {
       id: 'terminal:wt-1:tab-1:leaf-1',
       launchedAccountId: 'acct-a',
       home: { variable: 'CLAUDE_CONFIG_DIR', path: acctA },
-      subject: {
-        provider: 'claude',
-        wslDistro: null,
-        transcriptPath: transcriptA
-      },
+      subject: { provider: 'claude', wslDistro: null, transcriptPath: transcriptA },
       pane: {
         ptyId: 'pty-valid',
         paneKey: 'tab-1:leaf-1',
@@ -218,14 +212,15 @@ describe('terminal-usage-limit-cuts', () => {
     expect(isClaudeTerminalUsageLimitCutCurrent(cuts[0], validPane, () => true)).toBe(false)
 
     // Shared session held by two panes must not cut.
-    const sharedCuts = collectClaudeTerminalUsageLimitCuts({
-      panes: [validPane, { ...validPane, pty: ptyRecord({ ptyId: 'pty-dup' }), paneKey: 't:l2' }],
-      saved,
-      host,
-      isWorkspaceAsleep: () => false,
-      platform: 'linux'
-    })
-    expect(sharedCuts).toHaveLength(0)
+    expect(
+      collectClaudeTerminalUsageLimitCuts({
+        panes: [validPane, { ...validPane, pty: ptyRecord({ ptyId: 'pty-dup' }), paneKey: 't:l2' }],
+        saved,
+        host,
+        isWorkspaceAsleep: () => false,
+        platform: 'linux'
+      })
+    ).toHaveLength(0)
   })
 
   it('switches host from A to B for a seeded terminal cut and blocks on API-key env or settings.json env', async () => {
@@ -290,12 +285,7 @@ describe('terminal-usage-limit-cuts', () => {
       const runSwitch = (launchEnv: NodeJS.ProcessEnv = {}) => {
         const selected: string[] = []
         return switchAccountAfterLimit(
-          {
-            provider: 'claude',
-            cuts,
-            isCurrent: () => true,
-            commitAtCut: (_cut, run) => run()
-          },
+          { provider: 'claude', cuts, isCurrent: () => true, commitAtCut: (_cut, run) => run() },
           {
             lane: MANAGED_ACCOUNT_LANES.claude,
             settings: () => settings,
@@ -322,7 +312,6 @@ describe('terminal-usage-limit-cuts', () => {
         result: undefined,
         selected: []
       })
-
       // 2. settings.json env block with ANTHROPIC_BASE_URL blocks switching.
       await writeFile(
         join(homeA, 'settings.json'),
@@ -330,7 +319,6 @@ describe('terminal-usage-limit-cuts', () => {
       )
       await expect(hasClaudeNonSubscriptionSettingsEnv(homeA)).resolves.toBe(true)
       await expect(runSwitch()).resolves.toEqual({ result: undefined, selected: [] })
-
       // 3. Without non-subscription env, terminal cut switches A -> B.
       await writeFile(join(homeA, 'settings.json'), JSON.stringify({ env: {} }))
       await expect(hasClaudeNonSubscriptionSettingsEnv(homeA)).resolves.toBe(false)
@@ -352,11 +340,10 @@ describe('terminal-usage-limit-cuts', () => {
       shell: 'posix',
       prompt: NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE
     })
-    expect(plan).not.toBeNull()
-    expect(plan!.launchCommand).toContain('--resume')
-    expect(plan!.launchCommand).toContain('sess-123')
-    expect(plan!.launchCommand).toContain(NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE)
-    expect(JSON.stringify(plan!.launchConfig)).not.toContain(
+    expect(plan?.launchCommand).toContain('--resume')
+    expect(plan?.launchCommand).toContain('sess-123')
+    expect(plan?.launchCommand).toContain(NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE)
+    expect(JSON.stringify(plan?.launchConfig)).not.toContain(
       NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE
     )
   })
@@ -431,7 +418,6 @@ describe('terminal-usage-limit-cuts', () => {
         },
         NOW
       )
-
     let autoSwitchEnabled = true
     await runFollow(true, true)
     expect(calls).toEqual([
@@ -439,17 +425,13 @@ describe('terminal-usage-limit-cuts', () => {
     ])
     expect(restartedPanes.get('pty-new')).toMatchObject({ accountId: 'acct-b' })
     expect(attemptedCuts.size).toBe(0)
-
     await runFollow(true, true, true)
     expect(restartedPanes.get('pty-new')).toMatchObject({ accountId: undefined })
-
     await runFollow(false, false)
     expect(calls[2]).toEqual({ ptyId: 'pty-limit', prompt: undefined })
     expect(attemptedCuts.size).toBe(1)
     await runFollow(false, false)
     expect(calls).toHaveLength(3)
-
-    // Turning automaticAccountSwitching off mid-batch stops remaining panes immediately.
     attemptedCuts.clear()
     await runFollow(
       false,
@@ -462,6 +444,24 @@ describe('terminal-usage-limit-cuts', () => {
       }
     )
     expect(calls).toHaveLength(4)
+    const destRoot = await mkdtemp(join(tmpdir(), 'orca-dest-nonsub-'))
+    try {
+      await writeFile(
+        join(destRoot, 'settings.json'),
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:4000' } })
+      )
+      autoSwitchEnabled = true
+      attemptedCuts.clear()
+      hostSnapshot.accounts = [
+        hostSnapshot.accounts[0],
+        summaryAccount('acct-b', 'b@example.test', destRoot)
+      ]
+      saved[1] = savedAccount('acct-b', 'b@example.test', destRoot)
+      await runFollow(true, true)
+      expect(calls).toHaveLength(4)
+    } finally {
+      await rm(destRoot, { recursive: true, force: true })
+    }
   })
 
   it('holds an active worker Dispatch by exact handle and returns false from rebindAndRelease on failure', () => {
@@ -474,18 +474,16 @@ describe('terminal-usage-limit-cuts', () => {
       getActiveDispatchForTerminal: (handle: string) =>
         handle === 'term_old' ? { id: 'ctx_worker_1' } : undefined
     } as unknown as OrchestrationDb
-    const hold = holdWorkerDispatchForPaneRestart(
-      {
-        db: fakeDb,
-        handleByPtyId: new Map([['pty-worker', 'term_old']]),
-        getAuthority: () => null,
-        getPaneKey: () => null,
-        getInc: () => null,
-        holds
-      },
-      'pty-worker',
-      'tab-1:leaf-1'
-    )
+    const hold = holdWorkerDispatchForPaneRestart({
+      db: fakeDb,
+      handleByPtyId: new Map([['pty-worker', 'term_old']]),
+      getAuthority: () => null,
+      getPaneKey: () => null,
+      getInc: () => null,
+      holds,
+      ptyId: 'pty-worker',
+      ownPaneKey: 'tab-1:leaf-1'
+    })
     expect(holds.get('pty-worker')).toMatchObject({
       dispatchId: 'ctx_worker_1',
       handle: 'term_old'

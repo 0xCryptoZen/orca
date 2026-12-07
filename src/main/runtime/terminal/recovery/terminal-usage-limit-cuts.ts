@@ -85,7 +85,7 @@ export function readClaudeTerminalCutCandidate(
   const row = key
     ? src.getAgentStatusRowsForPane(key).find((c) => c.agentType === 'claude')
     : undefined
-  if (!pty || !key || !row || row.structuredHost) {
+  if (!pty || !key || !row || row.structuredHost || row.executionHost === 'shared') {
     return null
   }
   const session = normalizeAgentProviderSession(row.providerSession)
@@ -103,7 +103,7 @@ export function readClaudeTerminalCutCandidate(
   }
 }
 const isEligibleLocalClaudePane = (
-  { pty, heldByAgentTeams, session }: ClaudeTerminalCutCandidate,
+  { pty, row, heldByAgentTeams, session }: ClaudeTerminalCutCandidate,
   isAsleep: (worktreeId: string) => boolean
 ) =>
   Boolean(
@@ -111,6 +111,7 @@ const isEligibleLocalClaudePane = (
     pty.connectionId === null &&
     !isRemoteRuntimePtyId(pty.ptyId) &&
     !pty.isWsl &&
+    row?.executionHost !== 'shared' &&
     !heldByAgentTeams &&
     session?.id &&
     !isAsleep(pty.worktreeId)

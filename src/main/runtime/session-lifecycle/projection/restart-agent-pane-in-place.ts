@@ -163,18 +163,17 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
         return refuse('busy')
       }
       let stopped = false
-      const workerHold = holdWorkerDispatchForPaneRestart(
-        {
-          db: this.getExistingOrchestrationDb(),
-          handleByPtyId: this.handleByPtyId,
-          getAuthority: (h) => this.getOrchestrationDispatchAuthority(h),
-          getPaneKey: (h) => this.getTerminalPaneKey(h),
-          getInc: (h) => this.getTerminalProcessIncarnation(h),
-          holds: this.replacedPtyWorkerHolds
-        },
+      let createdPtyId: string | undefined
+      const workerHold = holdWorkerDispatchForPaneRestart({
+        db: this.getExistingOrchestrationDb(),
+        handleByPtyId: this.handleByPtyId,
+        getAuthority: (h) => this.getOrchestrationDispatchAuthority(h),
+        getPaneKey: (h) => this.getTerminalPaneKey(h),
+        getInc: (h) => this.getTerminalProcessIncarnation(h),
+        holds: this.replacedPtyWorkerHolds,
         ptyId,
         ownPaneKey
-      )
+      })
       // Left as a slept pane is: its next view starts it afresh and resumes the conversation.
       const failedStart = async (): Promise<AgentPaneRestartResult> => {
         // A closed tab or a successor terminal owns the pane now: its saved state stays theirs.
@@ -246,6 +245,7 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
           }
         )
         if (created.tab.status === 'ready' && created.tab.ptyId) {
+          createdPtyId = created.tab.ptyId
           if (!workerHold.rebindAndRelease(created.tab.ptyId, created.tab.terminal)) {
             this.ptyController?.kill(created.tab.ptyId)
             claim.settleFailure(dispatched)
@@ -257,6 +257,9 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
         claim.settleFailure(dispatched)
         return await failedStart()
       } catch (error) {
+        if (createdPtyId) {
+          this.ptyController?.kill(createdPtyId)
+        }
         // Admission refusing the pane (its tab closed meanwhile) proves no spawn ran.
         const refusedBeforeSpawn =
           error instanceof Error &&

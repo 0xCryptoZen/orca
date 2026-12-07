@@ -56,15 +56,13 @@ export function createClaudeTerminalSwitchBridge(
       (_, id) => !src.ptysById.get(id)?.connected && host.restartedPanes.delete(id)
     )
     const cur = src.getSettings()
-    if (
-      automaticAccountSwitchAfter(cur, 'claude') >= Date.now() ||
-      !src.getAgentProviderSessionRows().some((r) => claudePaneLimitFact(r) !== null)
-    ) {
-      host.attemptedCuts.clear()
-      return []
-    }
-    const snap = readSnap(host)
+    const snap =
+      automaticAccountSwitchAfter(cur, 'claude') < Date.now() &&
+      src.getAgentProviderSessionRows().some((r) => claudePaneLimitFact(r) !== null)
+        ? readSnap(host)
+        : null
     if (!snap) {
+      host.attemptedCuts.clear()
       return []
     }
     const cuts = collectClaudeTerminalUsageLimitCuts({
@@ -133,14 +131,18 @@ export async function followLimitedClaudePanesWithHost(
   }
   const env = host.launchEnv()
   const checked = new Map<string, Promise<boolean>>()
-  const nonSub = (d: string) =>
-    checked.get(d) ?? checked.set(d, hasClaudeNonSubscriptionSettingsEnv(d)).get(d)!
-  const dir = host.getClaudeConfigDirectory()
-  const cool = hostCooldownAccountKey('claude', claudeLaunchAccountId(init, init.activeAccountId))
+  const nonSub = (d: string | null | undefined) =>
+    d ? (checked.get(d) ?? checked.set(d, hasClaudeNonSubscriptionSettingsEnv(d)).get(d)!) : false
+  const sel = claudeLaunchAccountId(init, init.activeAccountId)
+  const destDir =
+    sel &&
+    (s.claudeManagedAccounts?.find((a) => a.id === sel)?.managedAuthPath ??
+      init.accounts.find((a) => a.id === sel)?.home)
   if (
     CLAUDE_NON_SUBSCRIPTION_ENV.some((k) => env[k]?.trim()) ||
-    (dir && (await nonSub(dir))) ||
-    (s.accountCooldowns?.claude?.[cool] ?? 0) > now
+    (await nonSub(host.getClaudeConfigDirectory())) ||
+    (await nonSub(destDir)) ||
+    (s.accountCooldowns?.claude?.[hostCooldownAccountKey('claude', sel)] ?? 0) > now
   ) {
     return
   }

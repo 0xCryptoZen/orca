@@ -36,9 +36,7 @@ export abstract class RuntimePtyExitWorkerObservation extends RuntimePtyExitSurf
     if (this.replacedPtyWorkerHolds.size > 0) {
       const heldDispatch = db.getActiveDispatchForTerminal(handle, paneKey ?? undefined)
       const hold = heldDispatch
-        ? [...this.replacedPtyWorkerHolds.values()].find(
-            (h) => h.dispatchId === heldDispatch.id && h.handle === handle
-          )
+        ? this.findReplacedPtyWorkerHold(heldDispatch.id, handle)
         : undefined
       if (hold) {
         hold.fail = fail
@@ -234,6 +232,14 @@ export abstract class RuntimePtyExitWorkerObservation extends RuntimePtyExitSurf
           continue
         }
         const active = db.getActiveDispatchForTerminal(handle, paneKey)
+        const hold =
+          active &&
+          this.replacedPtyWorkerHolds.size > 0 &&
+          this.findReplacedPtyWorkerHold(active.id, handle)
+        if (hold) {
+          hold.fail = () => this.settleEndedAgentSession(ptyId, ending)
+          return
+        }
         const attachment = paneKey ? db.findActiveRemoteAttachmentForPane(paneKey) : undefined
         const state = active ? db.getWorkerDispatch(active.id)?.state : attachment?.state
         if (ending.startDecides && (state === 'starting' || state === 'start_unknown')) {
@@ -273,6 +279,12 @@ export abstract class RuntimePtyExitWorkerObservation extends RuntimePtyExitSurf
     } catch (error) {
       console.warn('[orchestration] failed to settle an ended agent session', ptyId, error)
     }
+  }
+
+  private findReplacedPtyWorkerHold(dispatchId: string, handle: string) {
+    return [...this.replacedPtyWorkerHolds.values()].find(
+      (h) => h.dispatchId === dispatchId && h.handle === handle
+    )
   }
 
   /** The PTY's last lines, read while its record exists: an exit prunes it before any async read. */
