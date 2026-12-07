@@ -38,7 +38,7 @@ export abstract class RuntimePtyExitWorkerObservation extends RuntimePtyExitSurf
       const heldDispatch = db.getActiveDispatchForTerminal(handle, paneKey ?? undefined)
       if (heldDispatch) {
         for (const hold of this.replacedPtyWorkerHolds.values()) {
-          if (hold.dispatchId === heldDispatch.id) {
+          if (hold.dispatchId === heldDispatch.id && hold.handle === handle) {
             hold.fail = fail
             return
           }

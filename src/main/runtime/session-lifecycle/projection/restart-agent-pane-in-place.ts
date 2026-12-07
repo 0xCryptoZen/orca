@@ -158,6 +158,10 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
       if (!beforeStop(current)) {
         return refuse('busy')
       }
+      // Paired-host remote worker attachments cannot be rebound locally; refuse before stopping.
+      if (this.getExistingOrchestrationDb()?.findActiveRemoteAttachmentForPane(ownPaneKey)) {
+        return refuse('busy')
+      }
       let stopped = false
       const workerHold = holdWorkerDispatchForPaneRestart(
         {
@@ -242,7 +246,11 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
           }
         )
         if (created.tab.status === 'ready' && created.tab.ptyId) {
-          workerHold.rebindAndRelease(created.tab.ptyId, created.tab.terminal)
+          if (!workerHold.rebindAndRelease(created.tab.ptyId, created.tab.terminal)) {
+            this.ptyController?.kill(created.tab.ptyId)
+            claim.settleFailure(dispatched)
+            return { ok: false, reason: 'create_failed' }
+          }
           return { ok: true, ptyId: created.tab.ptyId }
         }
         // A dispatched spawn may still run an agent: its share stays held, as resume's does.

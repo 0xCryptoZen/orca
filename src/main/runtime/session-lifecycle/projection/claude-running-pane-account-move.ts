@@ -46,7 +46,7 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
     { session: AgentProviderSessionMetadata; accountId: string | null | undefined }
   >()
   /** Bumped by every switch, so a restart can tell its spawn may have read another selection. */
-  private claudeSelectionEpoch = 0
+  protected claudeSelectionEpoch = 0
   /** The last switch that left panes running under Ask, for its answer to restart them. */
   private askedClaudeMove: AskedClaudeMove | undefined
   /** Counts the switches that moved the host's account: a plan from before the latest opens no Ask. */

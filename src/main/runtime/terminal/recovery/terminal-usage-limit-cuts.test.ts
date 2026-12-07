@@ -68,24 +68,44 @@ function claudeRow(overrides: {
   } as AgentStatusIpcPayload
 }
 
+function paneCandidate(
+  ptyId: string,
+  paneKey: string,
+  sessionId: string,
+  transcriptPath: string,
+  extra: { message?: string; isWsl?: boolean; heldByAgentTeams?: boolean } = {}
+): ClaudeTerminalCutCandidate {
+  return {
+    pty: ptyRecord({ ptyId, ...(extra.isWsl ? { isWsl: true } : {}) }),
+    paneKey,
+    row: claudeRow({
+      sessionId,
+      transcriptPath,
+      ...(extra.message ? { message: extra.message } : {})
+    }),
+    session: { key: 'session_id', id: sessionId, transcriptPath },
+    heldByAgentTeams: extra.heldByAgentTeams ?? false
+  }
+}
+
 describe('terminal-usage-limit-cuts', () => {
   it('derives a Claude terminal cut from a StopFailure hook row and rejects pooled, own-folder, WSL, Agent Teams, and shared panes', () => {
     const acctA = '/tmp/orca-test/claude-a'
     const acctB = '/tmp/orca-test/claude-b'
-    const saved: ClaudeManagedAccount[] = [
+    const saved = [
       {
         id: 'acct-a',
         email: 'a@example.test',
         managedAuthPath: acctA,
         lastAuthenticatedAt: NOW - 10_000
-      } as ClaudeManagedAccount,
+      },
       {
         id: 'acct-b',
         email: 'b@example.test',
         managedAuthPath: acctB,
         lastAuthenticatedAt: NOW - 10_000
-      } as ClaudeManagedAccount
-    ]
+      }
+    ] as ClaudeManagedAccount[]
     const host: ClaudeHostFolders = {
       accounts: [
         { id: 'acct-a', email: 'a@example.test', home: acctA } as ClaudeHostFolders['accounts'][0],
@@ -94,64 +114,33 @@ describe('terminal-usage-limit-cuts', () => {
       systemDefaultHome: '/tmp/orca-test/system-default'
     }
     const transcriptA = `${acctA}/projects/repo/sess-1.jsonl`
-    const validPane: ClaudeTerminalCutCandidate = {
-      pty: ptyRecord({ ptyId: 'pty-valid' }),
-      paneKey: 'tab-1:leaf-1',
-      row: claudeRow({ sessionId: 'sess-1', transcriptPath: transcriptA }),
-      session: { key: 'session_id', id: 'sess-1', transcriptPath: transcriptA },
-      heldByAgentTeams: false
-    }
-    const pooledPane: ClaudeTerminalCutCandidate = {
-      pty: ptyRecord({ ptyId: 'pty-pooled' }),
-      paneKey: 'tab-2:leaf-2',
-      row: claudeRow({
-        sessionId: 'sess-pooled',
-        transcriptPath: `${acctA}/projects/repo/sess-pooled.jsonl`,
+    const validPane = paneCandidate('pty-valid', 'tab-1:leaf-1', 'sess-1', transcriptA)
+    const pooledPane = paneCandidate(
+      'pty-pooled',
+      'tab-2:leaf-2',
+      'sess-pooled',
+      `${acctA}/projects/repo/sess-pooled.jsonl`,
+      {
         message:
           'All available accounts have exhausted a shared session or weekly usage limit. Earliest reset at 2026-12-08T00:00:00Z.'
-      }),
-      session: {
-        key: 'session_id',
-        id: 'sess-pooled',
-        transcriptPath: `${acctA}/projects/repo/sess-pooled.jsonl`
-      },
-      heldByAgentTeams: false
-    }
-    const ownFolderPane: ClaudeTerminalCutCandidate = {
-      pty: ptyRecord({ ptyId: 'pty-own' }),
-      paneKey: 'tab-3:leaf-3',
-      row: claudeRow({
-        sessionId: 'sess-own',
-        transcriptPath: '/tmp/custom-claude/projects/repo/sess-own.jsonl'
-      }),
-      session: {
-        key: 'session_id',
-        id: 'sess-own',
-        transcriptPath: '/tmp/custom-claude/projects/repo/sess-own.jsonl'
-      },
-      heldByAgentTeams: false
-    }
-    const wslPane: ClaudeTerminalCutCandidate = {
-      pty: ptyRecord({ ptyId: 'pty-wsl', isWsl: true }),
-      paneKey: 'tab-4:leaf-4',
-      row: claudeRow({ sessionId: 'sess-wsl', transcriptPath: transcriptA }),
-      session: { key: 'session_id', id: 'sess-wsl', transcriptPath: transcriptA },
-      heldByAgentTeams: false
-    }
-    const teamPane: ClaudeTerminalCutCandidate = {
-      pty: ptyRecord({ ptyId: 'pty-team' }),
-      paneKey: 'tab-5:leaf-5',
-      row: claudeRow({
-        sessionId: 'sess-team',
-        transcriptPath: `${acctA}/projects/repo/sess-team.jsonl`
-      }),
-      session: {
-        key: 'session_id',
-        id: 'sess-team',
-        transcriptPath: `${acctA}/projects/repo/sess-team.jsonl`
-      },
-      heldByAgentTeams: true
-    }
+      }
+    )
+    const ownFolderPane = paneCandidate(
+      'pty-own',
+      'tab-3:leaf-3',
+      'sess-own',
+      '/tmp/custom-claude/projects/repo/sess-own.jsonl'
+    )
+    const wslPane = paneCandidate('pty-wsl', 'tab-4:leaf-4', 'sess-wsl', transcriptA, {
+      isWsl: true
+    })
+    const teamPane = paneCandidate(
+      'pty-team',
+      'tab-5:leaf-5',
+      'sess-team',
+      `${acctA}/projects/repo/sess-team.jsonl`,
+      { heldByAgentTeams: true }
+    )
 
     const cuts = collectClaudeTerminalUsageLimitCuts({
       panes: [validPane, pooledPane, ownFolderPane, wslPane, teamPane],
@@ -241,7 +230,7 @@ describe('terminal-usage-limit-cuts', () => {
     }
     installClaudeProfileRouter(router)
     try {
-      const saved: ClaudeManagedAccount[] = [
+      const saved = [
         {
           id: 'acct-a',
           email: 'acct-a@example.test',
@@ -250,7 +239,7 @@ describe('terminal-usage-limit-cuts', () => {
           createdAt: NOW - 60_000,
           lastAuthenticatedAt: NOW - 60_000,
           updatedAt: NOW - 60_000
-        } as ClaudeManagedAccount,
+        },
         {
           id: 'acct-b',
           email: 'acct-b@example.test',
@@ -259,34 +248,18 @@ describe('terminal-usage-limit-cuts', () => {
           createdAt: NOW - 60_000,
           lastAuthenticatedAt: NOW - 60_000,
           updatedAt: NOW - 60_000
-        } as ClaudeManagedAccount
-      ]
+        }
+      ] as ClaudeManagedAccount[]
       settings = { ...settings, claudeManagedAccounts: saved }
-      const host: ClaudeHostFolders = {
+      const host = {
         accounts: [
-          {
-            id: 'acct-a',
-            email: 'acct-a@example.test',
-            home: homeA
-          } as ClaudeHostFolders['accounts'][0],
-          {
-            id: 'acct-b',
-            email: 'acct-b@example.test',
-            home: homeB
-          } as ClaudeHostFolders['accounts'][0]
+          { id: 'acct-a', email: 'acct-a@example.test', home: homeA },
+          { id: 'acct-b', email: 'acct-b@example.test', home: homeB }
         ],
         systemDefaultHome: systemHome
-      }
+      } as ClaudeHostFolders
       const cuts = collectClaudeTerminalUsageLimitCuts({
-        panes: [
-          {
-            pty: ptyRecord({ ptyId: 'pty-term' }),
-            paneKey: 'tab-1:leaf-1',
-            row: claudeRow({ sessionId: 'sess-term', transcriptPath: transcriptA }),
-            session: { key: 'session_id', id: 'sess-term', transcriptPath: transcriptA },
-            heldByAgentTeams: false
-          }
-        ],
+        panes: [paneCandidate('pty-term', 'tab-1:leaf-1', 'sess-term', transcriptA)],
         saved,
         host,
         isWorkspaceAsleep: () => false,
@@ -384,13 +357,7 @@ describe('terminal-usage-limit-cuts', () => {
       ],
       systemDefaultHome: '/tmp/orca-test/system-default'
     } as never
-    const candidate: ClaudeTerminalCutCandidate = {
-      pty: ptyRecord({ ptyId: 'pty-limit' }),
-      paneKey: 'tab-1:leaf-1',
-      row: claudeRow({ sessionId: 'sess-follow', transcriptPath: transcriptA }),
-      session: { key: 'session_id', id: 'sess-follow', transcriptPath: transcriptA },
-      heldByAgentTeams: false
-    }
+    const candidate = paneCandidate('pty-limit', 'tab-1:leaf-1', 'sess-follow', transcriptA)
     const cuts = collectClaudeTerminalUsageLimitCuts({
       panes: [candidate],
       saved,
@@ -402,12 +369,14 @@ describe('terminal-usage-limit-cuts', () => {
     const attemptedCuts = new Set<string>()
     const restartingPanes = new Set<string>()
     const restartedPanes = new Map()
-    const runFollow = (continueAfterLimit: boolean, ok = true) =>
+    let selectionEpoch = 1
+    const runFollow = (continueAfterLimit: boolean, ok = true, bumpEpochDuringRestart = false) =>
       followLimitedClaudePanesWithHost(
         cuts,
         {
           getClaudeAccountsSnapshot: () => hostSnapshot,
           getClaudeConfigDirectory: () => null,
+          getSelectionEpoch: () => selectionEpoch,
           attemptedCuts,
           restartingPanes,
           restartedPanes,
@@ -416,14 +385,18 @@ describe('terminal-usage-limit-cuts', () => {
           restartInPlace: async (ptyId, session, stillCurrent) => {
             expect(await stillCurrent()).toBe(true)
             calls.push({ ptyId, prompt: session.prompt })
+            if (bumpEpochDuringRestart) {
+              selectionEpoch += 1
+            }
             return ok ? { ok: true, ptyId: 'pty-new' } : { ok: false, reason: 'create_failed' }
           }
         },
         {
-          settings: {
-            automaticAccountSwitching: true,
-            claudeManagedAccounts: saved
-          } as AccountSwitchSettings,
+          getSettings: () =>
+            ({
+              automaticAccountSwitching: true,
+              claudeManagedAccounts: saved
+            }) as AccountSwitchSettings,
           continueAfterLimit,
           launchEnv: () => ({}),
           isWorkspaceAsleep: () => false,
@@ -436,22 +409,25 @@ describe('terminal-usage-limit-cuts', () => {
       { ptyId: 'pty-limit', prompt: NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE }
     ])
     expect(restartedPanes.get('pty-new')).toMatchObject({ accountId: 'acct-b' })
+    expect(attemptedCuts.size).toBe(0)
 
-    // Repeating the same cut must not retry.
-    await runFollow(true, true)
-    expect(calls).toHaveLength(1)
+    // Overlapping account switch during restart records unknown account (undefined) rather than misattributing.
+    await runFollow(true, true, true)
+    expect(restartedPanes.get('pty-new')).toMatchObject({ accountId: undefined })
 
-    // With continueAfterLimit off, resumes without sending the continue prompt.
-    attemptedCuts.clear()
+    // With continueAfterLimit off, resumes without sending the continue prompt; failed cut is not retried.
     await runFollow(false, false)
-    expect(calls[1]).toEqual({ ptyId: 'pty-limit', prompt: undefined })
-    // Failed cut is also not retried.
+    expect(calls[2]).toEqual({ ptyId: 'pty-limit', prompt: undefined })
+    expect(attemptedCuts.size).toBe(1)
     await runFollow(false, false)
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(3)
   })
 
-  it('holds an active worker Dispatch during in-place pane replacement and invokes deferred fail on failure', () => {
-    const holds = new Map<string, { dispatchId: string; fail: (() => void) | null }>()
+  it('holds an active worker Dispatch by exact handle and returns false from rebindAndRelease on failure', () => {
+    const holds = new Map<
+      string,
+      { dispatchId: string; handle: string; fail: (() => void) | null }
+    >()
     const fakeDb = {
       getActiveDispatchForTerminal: (handle: string) =>
         handle === 'term_old' ? { id: 'ctx_worker_1' } : undefined
@@ -468,12 +444,15 @@ describe('terminal-usage-limit-cuts', () => {
       'pty-worker',
       'tab-1:leaf-1'
     )
-    expect(holds.get('pty-worker')?.dispatchId).toBe('ctx_worker_1')
+    expect(holds.get('pty-worker')).toMatchObject({
+      dispatchId: 'ctx_worker_1',
+      handle: 'term_old'
+    })
     let failed = false
     holds.get('pty-worker')!.fail = () => {
       failed = true
     }
-    hold.releaseFailed()
+    expect(hold.rebindAndRelease('pty-new', 'term_new')).toBe(false)
     expect(holds.has('pty-worker')).toBe(false)
     expect(failed).toBe(true)
   })

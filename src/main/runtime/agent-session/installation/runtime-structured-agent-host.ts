@@ -147,6 +147,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
       settings,
       getClaudeAccountsSnapshot: () => this.accounts.getClaudeAccountsSnapshot(),
       getClaudeConfigDirectory: () => this.accounts.getClaudeConfigDirectory({ runtime: 'host' }),
+      getSelectionEpoch: () => this.claudeSelectionEpoch,
       launchEnv: () => ({ ...process.env, ...this.structuredAgentLaunchEnv('claude', settings()) }),
       isWorkspaceAsleep: (w) => this.isWorktreeTerminalSleepHeld(w),
       ptysById: this.ptysById,

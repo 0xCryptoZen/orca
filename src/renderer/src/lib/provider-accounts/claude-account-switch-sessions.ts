@@ -185,17 +185,22 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
     toAccountId,
     host,
     onUnchecked: (sessions) => {
-      uncheckedCount = sessions.length
-      console.warn(
-        '[claude-account-switch] could not read the foreground of',
-        sessions.map((session) => session.ptyId)
-      )
+      const kept = sessions.filter((s) => !excluded.has(s.ptyId))
+      uncheckedCount = kept.length
+      if (kept.length > 0) {
+        console.warn(
+          '[claude-account-switch] could not read the foreground of',
+          kept.map((session) => session.ptyId)
+        )
+      }
     },
     onShared: (sessions) => {
-      sharedCount = sessions.length
+      sharedCount = sessions.filter((s) => !excluded.has(s.ptyId)).length
     },
     onStranded: (sessions) => {
-      strandedPtyIds = new Set(sessions.map((session) => session.ptyId))
+      strandedPtyIds = new Set(
+        sessions.filter((s) => !excluded.has(s.ptyId)).map((session) => session.ptyId)
+      )
     }
   }).catch((error: unknown) => {
     console.warn('[claude-account-switch] session scan failed:', error)

@@ -9,6 +9,7 @@ import {
   claudeLaunchAccountId,
   isClaudePaneOnAccount
 } from '../../../../shared/agent-accounts/claude/claude-pane-account-folder'
+import { isLegacyAgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import type { AgentProviderSessionMetadata } from '../../../../shared/agent-session/lifecycle/agent-session-resume'
 import type { AgentStatusIpcPayload } from '../../../../shared/agent-status/contracts/agent-status-ipc-payload'
 import { NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE } from '../../../../shared/native-chat/transcript/continuation/native-chat-usage-limit-cut'
@@ -47,6 +48,7 @@ type RestartedPaneMap = Map<
 export type ClaudeLimitedPaneHost = {
   getClaudeAccountsSnapshot: () => ClaudeRateLimitAccountsState
   getClaudeConfigDirectory: () => string | null
+  getSelectionEpoch: () => number
   attemptedCuts: Set<string>
   restartingPanes: Set<string>
   restartedPanes: RestartedPaneMap
@@ -82,7 +84,10 @@ function isPaneOffSelectedAccount(
 export function createClaudeTerminalSwitchBridge(
   src: Pick<
     ClaudeLimitedPaneHost,
-    'getClaudeAccountsSnapshot' | 'getClaudeConfigDirectory' | 'restartInPlace'
+    | 'getClaudeAccountsSnapshot'
+    | 'getClaudeConfigDirectory'
+    | 'getSelectionEpoch'
+    | 'restartInPlace'
   > & {
     settings: () => AccountSwitchSettings
     launchEnv: () => NodeJS.ProcessEnv
@@ -109,17 +114,25 @@ export function createClaudeTerminalSwitchBridge(
       (await readAgentPaneForeground(src.ptyController, ptyId, 'claude')) === true
   }
   const terminalUsageLimitCuts = (): AutomaticAccountSwitchCut[] => {
+    for (const ptyId of host.restartedPanes.keys()) {
+      if (!src.ptysById.get(ptyId)?.connected) {
+        host.restartedPanes.delete(ptyId)
+      }
+    }
     try {
       const panes = [...src.ptysById.values()].flatMap((pty) => {
         const c = pty.connected ? candidate(pty) : null
         return c && !src.restartingPanes.has(`${pty.worktreeId}\0${c.paneKey}`) ? [c] : []
       })
-      return collectClaudeTerminalUsageLimitCuts({
+      const cuts = collectClaudeTerminalUsageLimitCuts({
         panes,
         saved: src.settings().claudeManagedAccounts ?? [],
         host: host.getClaudeAccountsSnapshot(),
         isWorkspaceAsleep: src.isWorkspaceAsleep
       })
+      const liveIds = new Set(cuts.map((c) => automaticSwitchCutIdentity(c.id, c.cut)))
+      host.attemptedCuts.forEach((id) => liveIds.has(id) || host.attemptedCuts.delete(id))
+      return cuts
     } catch {
       return []
     }
@@ -134,8 +147,23 @@ export function createClaudeTerminalSwitchBridge(
       const after = await selection.selectHostAccountIfIdle(id, beforeCommit)
       if (after && after.activeAccountId === id) {
         const target = { runtime: 'host' as const }
+        const now = Date.now()
+        const currentSettings = src.settings()
+        const floor = automaticAccountSwitchAfter(currentSettings, 'claude')
+        const saved = currentSettings.claudeManagedAccounts ?? []
         const excludePtyIds = terminalUsageLimitCuts().flatMap((c) =>
-          c.pane ? [c.pane.ptyId] : []
+          c.pane &&
+          c.cut.turnEndedAt > floor &&
+          cutCooldownResetAt(c.cut, now) > now &&
+          !host.attemptedCuts.has(automaticSwitchCutIdentity(c.id, c.cut)) &&
+          isPaneOffSelectedAccount(
+            host.restartedPanes.get(c.pane.ptyId),
+            c.pane.transcriptPath,
+            saved,
+            after
+          )
+            ? [c.pane.ptyId]
+            : []
         )
         void src.onClaudeAccountSelected({
           target,
@@ -162,7 +190,7 @@ export function createClaudeTerminalSwitchBridge(
     ) => {
       if (provider === 'claude') {
         await followLimitedClaudePanesWithHost(cuts, host, {
-          settings: src.settings(),
+          getSettings: src.settings,
           continueAfterLimit: src.settings().nativeChatAutoContinueAfterUsageLimit === true,
           launchEnv: src.launchEnv,
           isWorkspaceAsleep: src.isWorkspaceAsleep
@@ -177,7 +205,7 @@ export async function followLimitedClaudePanesWithHost(
   cuts: readonly AutomaticAccountSwitchCut[],
   host: ClaudeLimitedPaneHost,
   options: {
-    settings: AccountSwitchSettings
+    getSettings: () => AccountSwitchSettings
     continueAfterLimit: boolean
     launchEnv: () => NodeJS.ProcessEnv
     isWorkspaceAsleep: (worktreeId: string) => boolean
@@ -185,8 +213,9 @@ export async function followLimitedClaudePanesWithHost(
   }
 ): Promise<void> {
   const paneCuts = cuts.filter((cut) => cut.pane !== undefined && cut.subject.provider === 'claude')
+  const settings = options.getSettings()
   const now = (options.now ?? Date.now)()
-  const after = automaticAccountSwitchAfter(options.settings, 'claude')
+  const after = automaticAccountSwitchAfter(settings, 'claude')
   if (!paneCuts.length || after >= now) {
     return
   }
@@ -202,14 +231,22 @@ export async function followLimitedClaudePanesWithHost(
     'claude',
     claudeLaunchAccountId(snapshot, snapshot.activeAccountId)
   )
+  const envChecks = new Map<string, Promise<boolean>>()
+  const hasNonSubEnv = (dir: string) => {
+    let check = envChecks.get(dir)
+    if (!check) {
+      check = hasClaudeNonSubscriptionSettingsEnv(dir)
+      envChecks.set(dir, check)
+    }
+    return check
+  }
   if (
     CLAUDE_NON_SUBSCRIPTION_ENV.some((name) => launchEnv[name]?.trim()) ||
-    (configDir && (await hasClaudeNonSubscriptionSettingsEnv(configDir))) ||
-    (options.settings.accountCooldowns?.claude?.[selectedKey] ?? 0) > now
+    (configDir && (await hasNonSubEnv(configDir))) ||
+    (settings.accountCooldowns?.claude?.[selectedKey] ?? 0) > now
   ) {
     return
   }
-  const saved = options.settings.claudeManagedAccounts ?? []
   const prompt = options.continueAfterLimit ? NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE : undefined
   for (const cut of paneCuts) {
     const pane = cut.pane!
@@ -218,18 +255,27 @@ export async function followLimitedClaudePanesWithHost(
     const candidate = host.getCandidate(pane.ptyId)
     const stillValid = (c: ClaudeTerminalCutCandidate | null, s: ClaudeRateLimitAccountsState) =>
       isClaudeTerminalUsageLimitCutCurrent(cut, c, options.isWorkspaceAsleep) &&
-      isPaneOffSelectedAccount(host.restartedPanes.get(pane.ptyId), pane.transcriptPath, saved, s)
+      isPaneOffSelectedAccount(
+        host.restartedPanes.get(pane.ptyId),
+        pane.transcriptPath,
+        options.getSettings().claudeManagedAccounts ?? [],
+        s
+      )
     if (
       cut.cut.turnEndedAt <= after ||
       cutCooldownResetAt(cut.cut, now) <= now ||
       host.attemptedCuts.has(cutId) ||
       host.restartingPanes.has(fullPaneKey) ||
       !candidate?.session ||
-      !stillValid(candidate, snapshot)
+      !stillValid(candidate, snapshot) ||
+      (isLegacyAgentSessionAccountHome(cut.home) && (await hasNonSubEnv(cut.home.path)))
     ) {
       continue
     }
     const session = candidate.session
+    const epochBefore = host.getSelectionEpoch()
+    const beforeHost = host.getClaudeAccountsSnapshot()
+    const selectedBefore = claudeLaunchAccountId(beforeHost, beforeHost.activeAccountId)
     host.attemptedCuts.add(cutId)
     host.restartingPanes.add(fullPaneKey)
     try {
@@ -241,10 +287,10 @@ export async function followLimitedClaudePanesWithHost(
           host.isClaudeForeground(pane.ptyId)
       )
       if (result.ok) {
-        const cur = host.getClaudeAccountsSnapshot()
+        host.attemptedCuts.delete(cutId)
         host.restartedPanes.set(result.ptyId, {
           session,
-          accountId: claudeLaunchAccountId(cur, cur.activeAccountId)
+          accountId: host.getSelectionEpoch() === epochBefore ? selectedBefore : undefined
         })
       }
     } catch (error) {

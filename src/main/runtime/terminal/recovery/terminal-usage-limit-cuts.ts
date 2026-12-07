@@ -179,7 +179,7 @@ export function candidateOfClaudePty(
   deps: {
     paneKeyOfPty: (pty: RuntimePtyWorktreeRecord) => string | null
     getAgentStatusRowsForPane: (paneKey: string) => readonly AgentStatusIpcPayload[]
-    restartedPanes: ReadonlyMap<
+    restartedPanes: Map<
       string,
       { session: AgentProviderSessionMetadata; accountId: string | null | undefined }
     >
@@ -191,14 +191,19 @@ export function candidateOfClaudePty(
     recorded && pty.connectionId === null && !isRemoteRuntimePtyId(pty.ptyId) && !pty.isWsl
       ? deps.getAgentStatusRowsForPane(recorded).find((c) => c.agentType === 'claude')
       : undefined
-  return !recorded || !row || row.structuredHost
-    ? null
-    : {
-        pty,
-        paneKey: recorded,
-        row,
-        session: normalizeAgentProviderSession(row.providerSession),
-        restarted: deps.restartedPanes.get(pty.ptyId),
-        heldByAgentTeams: deps.isHeldByAgentTeams(pty.ptyId)
-      }
+  if (!recorded || !row || row.structuredHost) {
+    return null
+  }
+  const session = normalizeAgentProviderSession(row.providerSession)
+  if (session && !row.providerSessionOnly) {
+    deps.restartedPanes.delete(pty.ptyId)
+  }
+  return {
+    pty,
+    paneKey: recorded,
+    row,
+    session,
+    restarted: deps.restartedPanes.get(pty.ptyId),
+    heldByAgentTeams: deps.isHeldByAgentTeams(pty.ptyId)
+  }
 }
