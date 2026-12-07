@@ -12,16 +12,6 @@ export type AutomaticAccountSwitchSubject = {
   transcriptPath?: string
 }
 
-export type AutomaticAccountSwitchPane = {
-  ptyId: string
-  worktreeId: string
-  paneKey: string
-  incarnationId: string | null
-  stateStartedAt: number
-  sessionId: string
-  transcriptPath: string
-}
-
 export type AutomaticAccountSwitchCut = {
   id: string
   record?: AgentSessionRecord
@@ -29,7 +19,15 @@ export type AutomaticAccountSwitchCut = {
   cut: HostUsageLimitCut & { turnEndedAt: number }
   home: AgentSessionAccountHome
   launchedAccountId?: string
-  pane?: AutomaticAccountSwitchPane
+  pane?: {
+    ptyId: string
+    worktreeId: string
+    paneKey: string
+    incarnationId: string | null
+    stateStartedAt: number
+    sessionId: string
+    transcriptPath: string
+  }
 }
 
 export type HostAutomaticAccountSwitchRequest = {

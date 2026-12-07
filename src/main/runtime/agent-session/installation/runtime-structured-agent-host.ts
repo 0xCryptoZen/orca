@@ -144,13 +144,16 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
     }
     const claudeBridge = createClaudeTerminalSwitchBridge({
       getSettings: settings,
-      accounts: this.accounts,
+      getClaudeAccountsSnapshot: () => this.accounts.getClaudeAccountsSnapshot(),
+      getClaudeConfigDirectory: () => this.accounts.getClaudeConfigDirectory({ runtime: 'host' }),
       getSelectionEpoch: () => this.claudeSelectionEpoch,
       launchEnv: () => ({ ...process.env, ...this.structuredAgentLaunchEnv('claude', settings()) }),
       isWorkspaceAsleep: (w) => this.isWorktreeTerminalSleepHeld(w),
       ptysById: this.ptysById,
       listClaudePanes: () => this.listClaudePanes(),
       getAgentProviderSessionRows: () => this.getAgentProviderSessionRows(),
+      subscribeAgentStatusRowChanges: (fn) => this.subscribeAgentStatusRowChanges(fn),
+      onSettingsChanged: (fn) => this.requireStore().onSettingsChanged?.(fn),
       paneKeyOfPty: (pty) => this.paneOfPty(pty).paneKey,
       getAgentStatusRowsForPane: (key) => this.getAgentStatusRowsForPane(key),
       handleByPtyId: this.handleByPtyId,
@@ -188,9 +191,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
           {
             lane: MANAGED_ACCOUNT_LANES[provider],
             settings,
-            saveState: (patch: AccountSwitchStatePatch) => {
-              store.updateSettings?.(patch)
-            },
+            saveState: (patch: AccountSwitchStatePatch) => void store.updateSettings?.(patch),
             rateLimits: this.accounts.usageRateLimits(),
             now: Date.now,
             launchEnv: () => ({
@@ -265,7 +266,6 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
     return {
       isEnabled: () => settings().nativeChatAutoContinueAfterUsageLimit === true,
       isAccountSwitchingEnabled: () => true,
-      subscribe: (changed) => this.requireStore().onSettingsChanged?.(changed) ?? (() => {}),
       isWorkspaceAsleep: (workspaceId, hostId) =>
         hostId === undefined
           ? this.isWorktreeTerminalSleepHeld(workspaceId)

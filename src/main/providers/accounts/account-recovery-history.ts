@@ -41,19 +41,18 @@ export async function readRecoveryHistory(
   return projects ? { projects } : 'reachable'
 }
 
-/** Checks only env key names in the routed Claude folder's settings.json; never reads secret values. */
 export async function hasClaudeNonSubscriptionSettingsEnv(configDir: string): Promise<boolean> {
   try {
     const parsed: unknown = JSON.parse(await readFile(join(configDir, 'settings.json'), 'utf8'))
-    const env = parsed && typeof parsed === 'object' && 'env' in parsed ? parsed.env : undefined
+    const env = parsed && typeof parsed === 'object' && 'env' in parsed ? parsed.env : null
     if (!env || typeof env !== 'object' || Array.isArray(env)) {
       return false
     }
     return CLAUDE_NON_SUBSCRIPTION_ENV.some((k) => {
-      const value: unknown = Object.hasOwn(env, k)
+      const v: unknown = Object.hasOwn(env, k)
         ? Object.getOwnPropertyDescriptor(env, k)?.value
         : null
-      return typeof value === 'string' ? value.trim().length > 0 : value != null
+      return typeof v === 'string' ? v.trim().length > 0 : v != null
     })
   } catch {
     return false

@@ -1,10 +1,8 @@
 // Preserves a terminal worker's Dispatch binding across an in-place pane restart.
-
 import type { OrchestrationDb } from '../../orchestration/db/orchestration-db'
 import { rebindRestartedWorkerTerminal } from '../../orchestration/db/worker-dispatch/worker-restart-resume'
 
 type WorkerHold = { dispatchId: string; handle: string; fail: (() => void) | null }
-
 export function holdWorkerDispatchForPaneRestart(
   host: {
     db: OrchestrationDb | null
@@ -28,32 +26,32 @@ export function holdWorkerDispatchForPaneRestart(
   }
   const hold: WorkerHold = { dispatchId: dispatch.id, handle: oldHandle, fail: null }
   holds.set(ptyId, hold)
-  const release = (rebound: boolean): boolean => {
+  const release = (ok: boolean): boolean => {
     if (holds.get(ptyId) === hold) {
       holds.delete(ptyId)
-      if (!rebound) {
+      if (!ok) {
         hold.fail?.()
       }
     }
-    return rebound
+    return ok
   }
   return {
     rebindAndRelease: (newPtyId: string, createdHandle?: string): boolean => {
-      const handle = createdHandle || host.handleByPtyId.get(newPtyId)
-      const auth = handle ? host.getAuthority(handle) : null
-      const paneKey = auth?.paneKey ?? (handle ? host.getPaneKey(handle) : null)
-      const inc = auth?.processIncarnation ?? (handle ? host.getInc(handle) : null)
+      const h = createdHandle || host.handleByPtyId.get(newPtyId)
+      const a = h ? host.getAuthority(h) : null
+      const pk = a?.paneKey ?? (h ? host.getPaneKey(h) : null)
+      const inc = a?.processIncarnation ?? (h ? host.getInc(h) : null)
       return release(
         Boolean(
-          handle &&
-          paneKey &&
+          h &&
+          pk &&
           inc &&
           rebindRestartedWorkerTerminal(db, {
             dispatchId: hold.dispatchId,
-            handle,
-            paneKey,
+            handle: h,
+            paneKey: pk,
             processIncarnation: inc,
-            ...(auth?.hostScope ? { hostScope: JSON.stringify(auth.hostScope) } : {})
+            ...(a?.hostScope ? { hostScope: JSON.stringify(a.hostScope) } : {})
           })
         )
       )

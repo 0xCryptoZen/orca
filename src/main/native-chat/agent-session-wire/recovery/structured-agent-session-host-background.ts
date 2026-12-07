@@ -150,7 +150,7 @@ function beginAccountSwitch(
           const p = paneCut.subject.provider
           const floor = after.get(p)
           if (floor !== undefined && paneCut.cut.turnEndedAt > floor && isCurrent(paneCut)) {
-            cuts.set(p, [...(cuts.get(p) ?? []), paneCut])
+            ;(cuts.get(p) ?? cuts.set(p, []).get(p)!).push(paneCut)
           }
         }
         for (const [provider, adapter] of adapters) {
