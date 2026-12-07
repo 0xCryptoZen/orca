@@ -31,7 +31,11 @@ import {
   hostShellEnvironment,
   hostShellEnvironmentRevision
 } from '../environment/structured-agent-shell-environment'
-import { usageLimitAccountSources, withSavedAccounts } from './usage-limit-account-usage'
+import {
+  usageLimitAccountSources,
+  usageLimitAutoContinueSwitchDeps,
+  withSavedAccounts
+} from './usage-limit-account-usage'
 import type { StructuredAgentSessionRuntimeDeps } from './structured-agent-session-runtime-contract'
 import { antigravityChatSignIn } from '../../../antigravity/antigravity-chat-account'
 import {
@@ -134,14 +138,14 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
       claudeLaunchEnv: (value) => this.structuredAgentLaunchEnv('claude', value)
     })
     const accountSources = withSavedAccounts(sources, () => settings().antigravityChatAuth)
-    const stateKey = (provider: AutomaticAccountSwitchProvider, now: number, extra = '') => {
-      const activeCooldowns = Object.entries(settings().accountCooldowns?.[provider] ?? {})
+    const stateKey = (provider: AutomaticAccountSwitchProvider, now: number, extra = '') =>
+      `${accountSources.accountWitness(provider)}:${Object.entries(
+        settings().accountCooldowns?.[provider] ?? {}
+      )
         .filter(([, until]) => Number.isFinite(until) && until > now)
         .map(([key]) => key)
         .sort()
-        .join(',')
-      return `${accountSources.accountWitness(provider)}:${activeCooldowns}${extra}`
-    }
+        .join(',')}${extra}`
     const claudeBridge = createClaudeTerminalSwitchBridge({
       getSettings: settings,
       getClaudeAccountsSnapshot: () => this.accounts.getClaudeAccountsSnapshot(),
@@ -177,17 +181,14 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
           return
         }
         const store = this.requireStore()
-        const [
-          { MANAGED_ACCOUNT_LANES, switchAccountAfterLimit },
-          { structuredSessionRecoveryOptions }
-        ] = await Promise.all([
+        const [sw, rec] = await Promise.all([
           import('../../../providers/accounts/automatic-account-switch'),
           import('../lifecycle/structured-session-recovery-options')
         ])
-        return switchAccountAfterLimit(
+        return sw.switchAccountAfterLimit(
           { ...input, provider },
           {
-            lane: MANAGED_ACCOUNT_LANES[provider],
+            lane: sw.MANAGED_ACCOUNT_LANES[provider],
             settings,
             saveState: (patch: AccountSwitchStatePatch) => void store.updateSettings?.(patch),
             rateLimits: this.accounts.usageRateLimits(),
@@ -206,7 +207,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
               }
               const cache = transcripts.get(cut.record) ?? {}
               transcripts.set(cut.record, cache)
-              const recovery = await structuredSessionRecoveryOptions(cut.record, env, {
+              const recovery = await rec.structuredSessionRecoveryOptions(cut.record, env, {
                 cache,
                 resolveWorkspacePath: async (id) =>
                   (await this.resolveRuntimeFileTarget(`id:${id}`)).worktree.path,
@@ -253,16 +254,17 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
         })
       }
     }
-    const automaticSwitchAdapters: ReadonlyMap<AutomaticSwitchProvider, AutomaticSwitchAdapter> =
-      new Map(
-        [
-          managedAdapter('claude', 'Claude'),
-          managedAdapter('codex', 'Codex'),
-          antigravityAdapter
-        ].map((adapter) => [adapter.provider, adapter])
-      )
+    const automaticSwitchAdapters = new Map<AutomaticSwitchProvider, AutomaticSwitchAdapter>([
+      ['claude', managedAdapter('claude', 'Claude')],
+      ['codex', managedAdapter('codex', 'Codex')],
+      ['antigravity', antigravityAdapter]
+    ])
     return {
-      isEnabled: () => settings().nativeChatAutoContinueAfterUsageLimit === true,
+      ...usageLimitAutoContinueSwitchDeps(
+        () => this.requireStore().getSettings(),
+        () => this.accounts.usageRateLimits(),
+        (patch) => this.requireStore().updateSettings?.(patch)
+      ),
       isAccountSwitchingEnabled: () => true,
       subscribe: (changed) => this.requireStore().onSettingsChanged?.(changed) ?? (() => {}),
       isWorkspaceAsleep: (workspaceId, hostId) =>

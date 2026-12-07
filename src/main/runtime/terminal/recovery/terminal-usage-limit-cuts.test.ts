@@ -336,7 +336,7 @@ describe('terminal-usage-limit-cuts', () => {
       await expect(hasClaudeNonSubscriptionSettingsEnv(homeA)).resolves.toBe(false)
       const moved = await runSwitch()
       expect(moved.selected).toEqual(['acct-b'])
-      expect(moved.result?.movedTo).toBe('acct-b@example.test')
+      expect(moved.result).toMatchObject({ movedTo: 'acct-b@example.test' })
     } finally {
       installClaudeProfileRouter(undefined)
       await rm(root, { recursive: true, force: true })
