@@ -1,4 +1,7 @@
 import { expect, it } from 'vitest'
+import { buildAgentStartupPlan } from './tui-agent-startup'
+import { buildSleepingAgentLaunchConfig } from '../../agent-session/lifecycle/resume/sleeping-agent-launch-config'
+import { tokenizeStartupCommand } from './tui-agent-startup-shell'
 import { buildAgentResumeStartupPlan } from './tui-agent-resume-startup'
 
 // Enter on Codex's update screen runs a global install and exits; a woken agent's first message is that Enter.
@@ -17,3 +20,44 @@ it('resumes Codex with its startup update screen off, from a recorded command to
     )
   }
 })
+
+it.each([
+  ['darwin', 'posix'],
+  ['win32', 'powershell'],
+  ['win32', 'cmd']
+] as const)(
+  'replays the persisted Claude launch model after the picker changes (%s, %s)',
+  (platform, shell) => {
+    const launched = buildAgentStartupPlan({
+      agent: 'claude',
+      prompt: '',
+      allowEmptyPromptLaunch: true,
+      cmdOverrides: {},
+      platform,
+      shell,
+      sessionOptions: { model: 'launch-model' },
+      sessionOptionsOverrideAgentArgs: true
+    })
+    const recorded = buildSleepingAgentLaunchConfig(
+      JSON.parse(JSON.stringify(launched!.launchConfig))
+    )
+    const resumed = buildAgentResumeStartupPlan({
+      agent: 'claude',
+      providerSession: { key: 'session_id', id: 'saved-session' },
+      cmdOverrides: {},
+      platform,
+      shell,
+      ...recorded,
+      sessionOptions: { model: 'later-picker-model' },
+      sessionOptionsOverrideAgentArgs: true
+    })
+    const parsed = tokenizeStartupCommand(resumed!.launchCommand, shell)
+    expect(parsed.ok && parsed.tokens).toEqual([
+      'claude',
+      '--model',
+      'launch-model',
+      '--resume',
+      'saved-session'
+    ])
+  }
+)
