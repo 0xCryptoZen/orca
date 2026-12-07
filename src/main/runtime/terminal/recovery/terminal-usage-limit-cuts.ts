@@ -1,13 +1,6 @@
 // Derives automatic-account-switch cuts from live terminal hook rows; stores no state.
-import type {
-  ClaudeManagedAccount,
-  ClaudeRateLimitAccountsState
-} from '../../../../shared/agent-accounts/managed-account-types'
-import {
-  claudeLaunchAccountId,
-  isClaudePaneOnAccount,
-  type ClaudeHostFolders
-} from '../../../../shared/agent-accounts/claude/claude-pane-account-folder'
+import type { ClaudeManagedAccount } from '../../../../shared/agent-accounts/managed-account-types'
+import type { ClaudeHostFolders } from '../../../../shared/agent-accounts/claude/claude-pane-account-folder'
 import type { AgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import {
   normalizeAgentProviderSession,
@@ -16,17 +9,9 @@ import {
 import type { AgentStatusIpcPayload } from '../../../../shared/agent-status/contracts/agent-status-ipc-payload'
 import { isRemoteRuntimePtyId } from '../../../../shared/remote-runtime/remote-runtime-pty-id'
 import {
-  automaticAccountSwitchAfter,
-  cutCooldownResetAt
-} from '../../../../shared/settings/host-owned-settings'
-import {
   claudePooledUsageLimit,
   claudeStopFailureFact
 } from '../../../claude/structured/journal/claude-usage-limits'
-import {
-  automaticSwitchCutIdentity,
-  type AccountSwitchSettings
-} from '../../../providers/accounts/automatic-account-switch'
 import type { AutomaticAccountSwitchCut } from '../../../providers/accounts/automatic-switch-adapter'
 import {
   countClaudeSessionHolders,
@@ -34,6 +19,10 @@ import {
 } from '../../session-lifecycle/projection/claude-host-account-switch'
 import type { RuntimePtyWorktreeRecord } from '../records/runtime-terminal-state-records'
 
+export type RestartedClaudePane = {
+  session: AgentProviderSessionMetadata
+  accountId: string | null | undefined
+}
 export type ClaudeTerminalCutCandidate = {
   pty: Pick<
     RuntimePtyWorktreeRecord,
@@ -45,27 +34,8 @@ export type ClaudeTerminalCutCandidate = {
   restarted?: { accountId: string | null | undefined }
   heldByAgentTeams: boolean
 }
-export type ClaudeLimitedPaneHost = {
-  getSettings: () => AccountSwitchSettings
-  launchEnv: () => NodeJS.ProcessEnv
-  isWorkspaceAsleep: (worktreeId: string) => boolean
-  getClaudeAccountsSnapshot: () => ClaudeRateLimitAccountsState
-  getClaudeConfigDirectory: () => string | null
-  getSelectionEpoch: () => number
-  attemptedCuts: Set<string>
-  restartingPanes: Set<string>
-  restartedPanes: Map<
-    string,
-    { session: AgentProviderSessionMetadata; accountId: string | null | undefined }
-  >
-  getCandidate: (ptyId: string) => ClaudeTerminalCutCandidate | null
-  isClaudeForeground: (ptyId: string) => Promise<boolean>
-  restartInPlace: (
-    ptyId: string,
-    session: { agent: 'claude'; providerSession: AgentProviderSessionMetadata; prompt?: string },
-    stillCurrent: () => Promise<boolean>
-  ) => Promise<{ ok: true; ptyId: string } | { ok: false; reason: string }>
-}
+const isLocalPty = (p: ClaudeTerminalCutCandidate['pty']) =>
+  p.connectionId === null && !isRemoteRuntimePtyId(p.ptyId) && !p.isWsl
 export function readClaudeTerminalCutCandidate(
   src: {
     ptysById: ReadonlyMap<string, RuntimePtyWorktreeRecord>
@@ -73,25 +43,18 @@ export function readClaudeTerminalCutCandidate(
     claudeAgentTeams: { holdsHandle: (h: string) => boolean }
     paneKeyOfPty: (pty: RuntimePtyWorktreeRecord) => string | null
     getAgentStatusRowsForPane: (paneKey: string) => readonly AgentStatusIpcPayload[]
-    restartedPanes: ClaudeLimitedPaneHost['restartedPanes']
+    restartedPanes: Map<string, RestartedClaudePane>
   },
   id: string
 ): ClaudeTerminalCutCandidate | null {
   const pty = src.ptysById.get(id)
-  const key =
-    pty && pty.connectionId === null && !isRemoteRuntimePtyId(pty.ptyId) && !pty.isWsl
-      ? src.paneKeyOfPty(pty)
-      : null
-  const row = key
-    ? src.getAgentStatusRowsForPane(key).find((c) => c.agentType === 'claude')
-    : undefined
+  const key = pty && isLocalPty(pty) ? src.paneKeyOfPty(pty) : null
+  const row = key ? src.getAgentStatusRowsForPane(key).find((c) => c.agentType === 'claude') : null
   if (!pty || !key || !row || row.structuredHost || row.executionHost === 'shared') {
     return null
   }
   const session = normalizeAgentProviderSession(row.providerSession)
-  if (session && !row.providerSessionOnly) {
-    src.restartedPanes.delete(pty.ptyId)
-  }
+  void (session && !row.providerSessionOnly && src.restartedPanes.delete(pty.ptyId))
   const h = src.handleByPtyId.get(pty.ptyId)
   return {
     pty,
@@ -108,16 +71,17 @@ const isEligibleLocalClaudePane = (
 ) =>
   Boolean(
     pty.connected &&
-    pty.connectionId === null &&
-    !isRemoteRuntimePtyId(pty.ptyId) &&
-    !pty.isWsl &&
+    isLocalPty(pty) &&
     row?.executionHost !== 'shared' &&
     !heldByAgentTeams &&
     session?.id &&
     !isAsleep(pty.worktreeId)
   )
 export function claudePaneLimitFact(row: AgentStatusIpcPayload | undefined) {
-  const f = row?.agentType === 'claude' && !row.structuredHost ? row.mainAgent?.failure : undefined
+  const f =
+    row?.agentType === 'claude' && !row.structuredHost && !row.providerSessionOnly
+      ? row.mainAgent?.failure
+      : undefined
   const at = row?.mainAgent?.stateStartedAt
   const fact =
     f &&
@@ -145,16 +109,14 @@ export function collectClaudeTerminalUsageLimitCuts(input: {
   const cuts: AutomaticAccountSwitchCut[] = []
   for (const pane of panes) {
     const { pty, paneKey, row, session, restarted } = pane
-    if (
-      !isEligibleLocalClaudePane(pane, isWorkspaceAsleep) ||
-      !session?.transcriptPath ||
-      (holders.get(session.id) ?? 0) > 1
-    ) {
-      continue
-    }
-    const limit = claudePaneLimitFact(row)
+    const limit =
+      isEligibleLocalClaudePane(pane, isWorkspaceAsleep) &&
+      session?.transcriptPath &&
+      (holders.get(session.id) ?? 0) <= 1
+        ? claudePaneLimitFact(row)
+        : null
     const f = limit
-      ? resolveHostClaudePaneFolder(restarted, session.transcriptPath, saved, host, platform)
+      ? resolveHostClaudePaneFolder(restarted, session!.transcriptPath!, saved, host, platform)
       : undefined
     const path =
       !f || f.kind === 'own-folder'
@@ -173,10 +135,10 @@ export function collectClaudeTerminalUsageLimitCuts(input: {
         provider: 'claude',
         wslDistro: null,
         accountHome: home,
-        transcriptPath: session.transcriptPath
+        transcriptPath: session!.transcriptPath!
       },
       cut: {
-        turnItemId: `${session.id}:${limit.stateStartedAt}`,
+        turnItemId: `${session!.id}:${limit.stateStartedAt}`,
         turnEndedAt: limit.stateStartedAt,
         ...(limit.resetsAt !== undefined ? { resetsAt: limit.resetsAt } : {}),
         chain: 0
@@ -189,19 +151,19 @@ export function collectClaudeTerminalUsageLimitCuts(input: {
         paneKey,
         incarnationId: pty.incarnationId ?? null,
         stateStartedAt: limit.stateStartedAt,
-        sessionId: session.id,
-        transcriptPath: session.transcriptPath
+        sessionId: session!.id,
+        transcriptPath: session!.transcriptPath!
       }
     })
   }
   return cuts
 }
-export function isClaudeTerminalUsageLimitCutCurrent(
+export const isClaudeTerminalUsageLimitCutCurrent = (
   cut: AutomaticAccountSwitchCut,
   live: ClaudeTerminalCutCandidate | null,
   isAsleep: (worktreeId: string) => boolean
-): boolean {
-  return Boolean(
+): boolean =>
+  Boolean(
     cut.pane &&
     live &&
     isEligibleLocalClaudePane(live, isAsleep) &&
@@ -210,34 +172,3 @@ export function isClaudeTerminalUsageLimitCutCurrent(
     live.session?.id === cut.pane.sessionId &&
     claudePaneLimitFact(live.row)?.stateStartedAt === cut.pane.stateStartedAt
   )
-}
-export function isClaudeCutFollowable(
-  cut: AutomaticAccountSwitchCut,
-  host: ClaudeLimitedPaneHost,
-  now: number,
-  snap: ClaudeRateLimitAccountsState,
-  checkAttempted: boolean,
-  cand = cut.pane ? host.getCandidate(cut.pane.ptyId) : null
-): boolean {
-  const s = host.getSettings()
-  const floor = automaticAccountSwitchAfter(s, 'claude')
-  const f =
-    cut.pane &&
-    floor < now &&
-    cut.cut.turnEndedAt > floor &&
-    cutCooldownResetAt(cut.cut, now) > now &&
-    (!checkAttempted || !host.attemptedCuts.has(automaticSwitchCutIdentity(cut.id, cut.cut))) &&
-    isClaudeTerminalUsageLimitCutCurrent(cut, cand, host.isWorkspaceAsleep)
-      ? resolveHostClaudePaneFolder(
-          host.restartedPanes.get(cut.pane.ptyId),
-          cut.pane.transcriptPath,
-          s.claudeManagedAccounts ?? [],
-          snap,
-          process.platform
-        )
-      : undefined
-  return (
-    Boolean(f && f.kind !== 'own-folder') &&
-    !isClaudePaneOnAccount(f, claudeLaunchAccountId(snap, snap.activeAccountId), snap)
-  )
-}

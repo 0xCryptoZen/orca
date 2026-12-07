@@ -1,4 +1,5 @@
 import type { TerminalIdentitySource } from '../terminal/identity/terminal-identity-source'
+import type { ReplacedPtyWorkerHold } from '../session-lifecycle/projection/restart-agent-pane-worker-rebind'
 import type * as savedChatOpen from '../agent-session/records/local-agent-session-record-store-startup-open'
 import type { MainSessionTabRows } from '../session-tabs/layout/main-session-tab-rows'
 import type {
@@ -238,10 +239,7 @@ export abstract class OrcaRuntimeWithRuntimeId extends RuntimeBotConstructionHoo
 
   readonly intentionalPtyStops = new TerminalIntentionalStops((...s) => this.onPtyStopSettled(...s))
 
-  protected readonly replacedPtyWorkerHolds = new Map<
-    string,
-    { dispatchId: string; handle: string; fail: (() => void) | null }
-  >()
+  protected readonly replacedPtyWorkerHolds = new Map<string, ReplacedPtyWorkerHold>()
 
   readonly terminalRunFacts = new TerminalRunFactsRegister()
 

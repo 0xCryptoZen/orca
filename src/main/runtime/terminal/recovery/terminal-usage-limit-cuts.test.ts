@@ -29,65 +29,64 @@ import {
   isClaudeTerminalUsageLimitCutCurrent
 } from './terminal-usage-limit-cuts'
 import { followLimitedClaudePanesWithHost } from './claude-limited-pane-follow'
-import { holdWorkerDispatchForPaneRestart } from '../../session-lifecycle/projection/restart-agent-pane-worker-rebind'
+import {
+  holdWorkerDispatchForPaneRestart,
+  type ReplacedPtyWorkerHold
+} from '../../session-lifecycle/projection/restart-agent-pane-worker-rebind'
 import type { OrchestrationDb } from '../../orchestration/db/orchestration-db'
 
 const NOW = Date.parse('2026-12-07T18:00:00.000Z')
 const STOP_AT = NOW - 5_000
 
-function ptyRecord(
-  overrides: Partial<ClaudeTerminalCutCandidate['pty']> = {}
-): ClaudeTerminalCutCandidate['pty'] {
-  return {
-    ptyId: 'pty-1',
-    worktreeId: 'wt-1',
-    connectionId: null,
-    connected: true,
-    incarnationId: 'inc-1',
-    isWsl: false,
-    ...overrides
-  }
-}
-function testSettings(
+const ptyRecord = (overrides: Partial<ClaudeTerminalCutCandidate['pty']> = {}) => ({
+  ptyId: 'pty-1',
+  worktreeId: 'wt-1',
+  connectionId: null,
+  connected: true,
+  incarnationId: 'inc-1',
+  isWsl: false,
+  ...overrides
+})
+const testSettings = (
   overrides: Partial<AccountSwitchSettings> = {}
-): AccountSwitchSettings & ClaudeProfileRouterSettings {
-  return {
-    workspaceDir: '/tmp/orca-test',
-    nestWorkspaces: false,
-    refreshLocalBaseRefOnWorktreeCreate: false,
-    branchPrefix: 'none',
-    branchPrefixCustom: '',
-    automaticAccountSwitching: true,
-    claudeManagedAccounts: [],
-    activeClaudeManagedAccountId: null,
-    activeClaudeManagedAccountIdsByRuntime: { host: null, wsl: {} },
-    agentStatusHooksEnabled: true,
-    disabledTuiAgents: [],
-    ...overrides
-  }
-}
-function savedAccount(id: string, email: string, managedAuthPath: string): ClaudeManagedAccount {
-  return {
-    id,
-    email,
-    authMethod: 'subscription-oauth',
-    managedAuthPath,
-    createdAt: NOW - 60_000,
-    lastAuthenticatedAt: NOW - 60_000,
-    updatedAt: NOW - 60_000
-  }
-}
-function summaryAccount(id: string, email: string, home: string): ClaudeManagedAccountSummary {
-  return { ...savedAccount(id, email, home), home }
-}
+): AccountSwitchSettings & ClaudeProfileRouterSettings => ({
+  workspaceDir: '/tmp/orca-test',
+  nestWorkspaces: false,
+  refreshLocalBaseRefOnWorktreeCreate: false,
+  branchPrefix: 'none',
+  branchPrefixCustom: '',
+  automaticAccountSwitching: true,
+  claudeManagedAccounts: [],
+  activeClaudeManagedAccountId: null,
+  activeClaudeManagedAccountIdsByRuntime: { host: null, wsl: {} },
+  agentStatusHooksEnabled: true,
+  disabledTuiAgents: [],
+  ...overrides
+})
+const savedAccount = (
+  id: string,
+  email: string,
+  managedAuthPath: string
+): ClaudeManagedAccount => ({
+  id,
+  email,
+  authMethod: 'subscription-oauth',
+  managedAuthPath,
+  createdAt: NOW - 60_000,
+  lastAuthenticatedAt: NOW - 60_000,
+  updatedAt: NOW - 60_000
+})
+const summaryAccount = (id: string, email: string, home: string): ClaudeManagedAccountSummary => ({
+  ...savedAccount(id, email, home),
+  home
+})
 
-function claudeRow(overrides: {
+function claudeRow(o: {
   message?: string
-  error?: string
-  stateStartedAt?: number
   sessionId?: string
   transcriptPath?: string
   executionHost?: 'shared'
+  providerSessionOnly?: boolean
 }): AgentStatusIpcPayload {
   return {
     agentType: 'claude',
@@ -95,51 +94,39 @@ function claudeRow(overrides: {
     prompt: '',
     paneKey: 'tab-1:leaf-1',
     connectionId: null,
-    receivedAt: overrides.stateStartedAt ?? STOP_AT,
-    stateStartedAt: overrides.stateStartedAt ?? STOP_AT,
-    ...(overrides.executionHost ? { executionHost: overrides.executionHost } : {}),
+    receivedAt: STOP_AT,
+    stateStartedAt: STOP_AT,
+    ...(o.executionHost ? { executionHost: o.executionHost } : {}),
+    ...(o.providerSessionOnly ? { providerSessionOnly: true } : {}),
     providerSession: {
       key: 'session_id',
-      id: overrides.sessionId ?? 'sess-1',
-      ...(overrides.transcriptPath ? { transcriptPath: overrides.transcriptPath } : {})
+      id: o.sessionId ?? 'sess-1',
+      ...(o.transcriptPath ? { transcriptPath: o.transcriptPath } : {})
     },
     mainAgent: {
       state: 'done',
-      stateStartedAt: overrides.stateStartedAt ?? STOP_AT,
+      stateStartedAt: STOP_AT,
       outcome: 'failure',
       failure: {
-        error: overrides.error ?? 'rate_limit',
-        message: overrides.message ?? "You've hit your limit · resets 11pm (UTC)"
+        error: 'rate_limit',
+        message: o.message ?? "You've hit your limit · resets 11pm (UTC)"
       }
     }
   }
 }
-
-function paneCandidate(
+const paneCandidate = (
   ptyId: string,
   paneKey: string,
   sessionId: string,
   transcriptPath: string,
-  extra: {
-    message?: string
-    isWsl?: boolean
-    heldByAgentTeams?: boolean
-    executionHost?: 'shared'
-  } = {}
-): ClaudeTerminalCutCandidate {
-  return {
-    pty: ptyRecord({ ptyId, ...(extra.isWsl ? { isWsl: true } : {}) }),
-    paneKey,
-    row: claudeRow({
-      sessionId,
-      transcriptPath,
-      ...(extra.message ? { message: extra.message } : {}),
-      ...(extra.executionHost ? { executionHost: extra.executionHost } : {})
-    }),
-    session: { key: 'session_id', id: sessionId, transcriptPath },
-    heldByAgentTeams: extra.heldByAgentTeams ?? false
-  }
-}
+  extra: Parameters<typeof claudeRow>[0] & { isWsl?: boolean; heldByAgentTeams?: boolean } = {}
+): ClaudeTerminalCutCandidate => ({
+  pty: ptyRecord({ ptyId, ...(extra.isWsl ? { isWsl: true } : {}) }),
+  paneKey,
+  row: claudeRow({ sessionId, transcriptPath, ...extra }),
+  session: { key: 'session_id', id: sessionId, transcriptPath },
+  heldByAgentTeams: extra.heldByAgentTeams ?? false
+})
 
 describe('terminal-usage-limit-cuts', () => {
   it('derives a Claude terminal cut from a StopFailure hook row and rejects pooled, own-folder, WSL, Agent Teams, and shared panes', () => {
@@ -178,6 +165,9 @@ describe('terminal-usage-limit-cuts', () => {
         }),
         paneCandidate('pty-tmux', 'tab-6:leaf-6', 'sess-tmux', `${acctA}/projects/repo/x.jsonl`, {
           executionHost: 'shared'
+        }),
+        paneCandidate('pty-idonly', 'tab-7:leaf-7', 'sess-id', `${acctA}/projects/repo/i.jsonl`, {
+          providerSessionOnly: true
         })
       ],
       saved,
@@ -236,12 +226,13 @@ describe('terminal-usage-limit-cuts', () => {
       env: {}
     })
     const systemHome = router.systemDefaultHome()
-    const homeA = router.accountHome('acct-a')
-    const homeB = router.accountHome('acct-b')
+    const [homeA, homeB] = [router.accountHome('acct-a'), router.accountHome('acct-b')]
     const projects = join(systemHome, 'projects')
-    await mkdir(homeA, { recursive: true })
-    await mkdir(homeB, { recursive: true })
-    await mkdir(join(projects, 'repo'), { recursive: true })
+    await Promise.all([
+      mkdir(homeA, { recursive: true }),
+      mkdir(homeB, { recursive: true }),
+      mkdir(join(projects, 'repo'), { recursive: true })
+    ])
     await symlink(projects, join(homeA, 'projects'), 'junction')
     await symlink(projects, join(homeB, 'projects'), 'junction')
     const transcriptA = join(homeA, 'projects', 'repo', 'sess-term.jsonl')
@@ -261,7 +252,7 @@ describe('terminal-usage-limit-cuts', () => {
     }
     installClaudeProfileRouter(router)
     try {
-      const saved: ClaudeManagedAccount[] = [
+      const saved = [
         savedAccount('acct-a', 'acct-a@example.test', homeA),
         savedAccount('acct-b', 'acct-b@example.test', homeB)
       ]
@@ -464,34 +455,30 @@ describe('terminal-usage-limit-cuts', () => {
     }
   })
 
-  it('holds an active worker Dispatch by exact handle and returns false from rebindAndRelease on failure', () => {
-    const holds = new Map<
-      string,
-      { dispatchId: string; handle: string; fail: (() => void) | null }
-    >()
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub only exercises getActiveDispatchForTerminal on the hold path
+  it('holds an active worker Dispatch across leaf and pty handles and returns false from rebindAndRelease on failure', () => {
+    const holds = new Map<string, ReplacedPtyWorkerHold>()
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub only exercises hold path
     const fakeDb = {
-      getActiveDispatchForTerminal: (handle: string) =>
-        handle === 'term_old' ? { id: 'ctx_worker_1' } : undefined
+      findActiveRemoteAttachmentForPane: () => undefined,
+      getActiveDispatchForTerminal: (h: string) =>
+        h === 'term_leaf' ? { id: 'ctx_worker_1' } : undefined
     } as unknown as OrchestrationDb
     const hold = holdWorkerDispatchForPaneRestart({
       db: fakeDb,
-      handleByPtyId: new Map([['pty-worker', 'term_old']]),
+      handleByPtyId: new Map([['pty-worker', 'term_pty']]),
+      getLeafHandle: () => 'term_leaf',
       getAuthority: () => null,
       getPaneKey: () => null,
       getInc: () => null,
       holds,
       ptyId: 'pty-worker',
       ownPaneKey: 'tab-1:leaf-1'
-    })
-    expect(holds.get('pty-worker')).toMatchObject({
-      dispatchId: 'ctx_worker_1',
-      handle: 'term_old'
-    })
+    })!
+    const entry = holds.get('pty-worker')!
+    expect(entry).toMatchObject({ dispatchId: 'ctx_worker_1', paneKey: 'tab-1:leaf-1' })
+    expect([...entry.handles]).toEqual(['term_leaf', 'term_pty'])
     let failed = false
-    holds.get('pty-worker')!.fail = () => {
-      failed = true
-    }
+    entry.fail = () => (failed = true)
     expect(hold.rebindAndRelease('pty-new', 'term_new')).toBe(false)
     expect(holds.has('pty-worker')).toBe(false)
     expect(failed).toBe(true)

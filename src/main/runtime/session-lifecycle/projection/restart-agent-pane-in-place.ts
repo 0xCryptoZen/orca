@@ -158,15 +158,12 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
       if (!beforeStop(current)) {
         return refuse('busy')
       }
-      // Paired-host remote worker attachments cannot be rebound locally; refuse before stopping.
-      if (this.getExistingOrchestrationDb()?.findActiveRemoteAttachmentForPane(ownPaneKey)) {
-        return refuse('busy')
-      }
       let stopped = false
       let createdPtyId: string | undefined
       const workerHold = holdWorkerDispatchForPaneRestart({
         db: this.getExistingOrchestrationDb(),
         handleByPtyId: this.handleByPtyId,
+        getLeafHandle: () => this.handleByLeafKey.get(this.getLeafKey(tabId, pane.leafId)),
         getAuthority: (h) => this.getOrchestrationDispatchAuthority(h),
         getPaneKey: (h) => this.getTerminalPaneKey(h),
         getInc: (h) => this.getTerminalProcessIncarnation(h),
@@ -174,21 +171,26 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
         ptyId,
         ownPaneKey
       })
+      if (!workerHold) {
+        return refuse('busy')
+      }
       // Left as a slept pane is: its next view starts it afresh and resumes the conversation.
-      const failedStart = async (): Promise<AgentPaneRestartResult> => {
+      const failedStart = async (dropPtyId?: string): Promise<AgentPaneRestartResult> => {
         // A closed tab or a successor terminal owns the pane now: its saved state stays theirs.
-        const bound = this.storedPaneBinding({
-          worktreeId: pty.worktreeId,
-          tabId,
-          leafId: pane.leafId
-        })
+        const bound = dropPtyId
+          ? ptyId
+          : this.storedPaneBinding({ worktreeId: pty.worktreeId, tabId, leafId: pane.leafId })
         if (bound === null || (bound !== undefined && bound !== ptyId)) {
           return { ok: false, reason: 'create_failed' }
         }
         if (resumeRecord) {
-          await this.sleepResumeRecords.persist(pty.worktreeId, resumeRecord, [ptyId])
+          await this.sleepResumeRecords
+            .persist(pty.worktreeId, resumeRecord, dropPtyId ? [ptyId, dropPtyId] : [ptyId])
+            .catch(() => {})
         }
-        this.forgetStoppedPaneTerminal(pty.worktreeId, tabId, pane.leafId, ptyId)
+        void (dropPtyId
+          ? this.ptyController?.kill(dropPtyId)
+          : this.forgetStoppedPaneTerminal(pty.worktreeId, tabId, pane.leafId, ptyId))
         return { ok: false, reason: 'create_failed' }
       }
       try {
@@ -247,9 +249,8 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
         if (created.tab.status === 'ready' && created.tab.ptyId) {
           createdPtyId = created.tab.ptyId
           if (!workerHold.rebindAndRelease(created.tab.ptyId, created.tab.terminal)) {
-            this.ptyController?.kill(created.tab.ptyId)
             claim.settleFailure(dispatched)
-            return { ok: false, reason: 'create_failed' }
+            return await failedStart(created.tab.ptyId)
           }
           return { ok: true, ptyId: created.tab.ptyId }
         }
@@ -257,16 +258,13 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
         claim.settleFailure(dispatched)
         return await failedStart()
       } catch (error) {
-        if (createdPtyId) {
-          this.ptyController?.kill(createdPtyId)
-        }
         // Admission refusing the pane (its tab closed meanwhile) proves no spawn ran.
         const refusedBeforeSpawn =
           error instanceof Error &&
           (error.message === 'tab_not_found' || error.message === 'terminal_split_source_not_found')
         claim.settleFailure(dispatched && !refusedBeforeSpawn, error)
         console.warn('[runtime] could not restart an agent pane in place', { ptyId, error })
-        return stopped ? await failedStart() : { ok: false, reason: 'stop_failed' }
+        return stopped ? await failedStart(createdPtyId) : { ok: false, reason: 'stop_failed' }
       } finally {
         workerHold.releaseFailed()
       }

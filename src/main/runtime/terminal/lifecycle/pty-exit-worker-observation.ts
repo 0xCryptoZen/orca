@@ -34,10 +34,8 @@ export abstract class RuntimePtyExitWorkerObservation extends RuntimePtyExitSurf
     const fail = (): void =>
       this.observeWorkerTerminalExit(db, handle, paneKey, processIncarnation, cause, lastOutput)
     if (this.replacedPtyWorkerHolds.size > 0) {
-      const heldDispatch = db.getActiveDispatchForTerminal(handle, paneKey ?? undefined)
-      const hold = heldDispatch
-        ? this.findReplacedPtyWorkerHold(heldDispatch.id, handle)
-        : undefined
+      const held = db.getActiveDispatchForTerminal(handle, paneKey ?? undefined)
+      const hold = held && this.findReplacedPtyWorkerHold(held.id, handle, paneKey)
       if (hold) {
         hold.fail = fail
         return
@@ -235,9 +233,11 @@ export abstract class RuntimePtyExitWorkerObservation extends RuntimePtyExitSurf
         const hold =
           active &&
           this.replacedPtyWorkerHolds.size > 0 &&
-          this.findReplacedPtyWorkerHold(active.id, handle)
+          this.findReplacedPtyWorkerHold(active.id, handle, paneKey ?? null)
         if (hold) {
-          hold.fail = () => this.settleEndedAgentSession(ptyId, ending)
+          if (!hold.fail) {
+            hold.fail = () => this.settleEndedAgentSession(ptyId, ending)
+          }
           return
         }
         const attachment = paneKey ? db.findActiveRemoteAttachmentForPane(paneKey) : undefined
@@ -281,9 +281,11 @@ export abstract class RuntimePtyExitWorkerObservation extends RuntimePtyExitSurf
     }
   }
 
-  private findReplacedPtyWorkerHold(dispatchId: string, handle: string) {
+  private findReplacedPtyWorkerHold(dispatchId: string, handle: string, paneKey: string | null) {
     return [...this.replacedPtyWorkerHolds.values()].find(
-      (h) => h.dispatchId === dispatchId && h.handle === handle
+      (h) =>
+        h.dispatchId === dispatchId &&
+        (h.handles.has(handle) || (paneKey !== null && h.paneKey === paneKey))
     )
   }
 
