@@ -165,12 +165,12 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
       let stopped = false
       const workerHold = holdWorkerDispatchForPaneRestart(
         {
-          getExistingOrchestrationDb: () => this.getExistingOrchestrationDb(),
+          db: this.getExistingOrchestrationDb(),
           handleByPtyId: this.handleByPtyId,
-          getOrchestrationDispatchAuthority: (h) => this.getOrchestrationDispatchAuthority(h),
-          getTerminalPaneKey: (h) => this.getTerminalPaneKey(h),
-          getTerminalProcessIncarnation: (h) => this.getTerminalProcessIncarnation(h),
-          replacedPtyWorkerHolds: this.replacedPtyWorkerHolds
+          getAuthority: (h) => this.getOrchestrationDispatchAuthority(h),
+          getPaneKey: (h) => this.getTerminalPaneKey(h),
+          getInc: (h) => this.getTerminalProcessIncarnation(h),
+          holds: this.replacedPtyWorkerHolds
         },
         ptyId,
         ownPaneKey
@@ -255,7 +255,6 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
         }
         // A dispatched spawn may still run an agent: its share stays held, as resume's does.
         claim.settleFailure(dispatched)
-        workerHold.releaseFailed()
         return await failedStart()
       } catch (error) {
         // Admission refusing the pane (its tab closed meanwhile) proves no spawn ran.
@@ -264,7 +263,6 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
           (error.message === 'tab_not_found' || error.message === 'terminal_split_source_not_found')
         claim.settleFailure(dispatched && !refusedBeforeSpawn, error)
         console.warn('[runtime] could not restart an agent pane in place', { ptyId, error })
-        workerHold.releaseFailed()
         return stopped ? await failedStart() : { ok: false, reason: 'stop_failed' }
       } finally {
         workerHold.releaseFailed()

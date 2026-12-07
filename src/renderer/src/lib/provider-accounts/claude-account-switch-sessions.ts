@@ -184,21 +184,19 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
     fromAccountId,
     toAccountId,
     host,
+    ...(excluded.size > 0 ? { excludePtyIds: excluded } : {}),
     onUnchecked: (sessions) => {
-      const kept = sessions.filter((s) => !excluded.has(s.ptyId))
-      uncheckedCount = kept.length
-      if (kept.length > 0) {
-        console.warn(
-          '[claude-account-switch] could not read the foreground of',
-          kept.map((s) => s.ptyId)
-        )
-      }
+      uncheckedCount = sessions.length
+      console.warn(
+        '[claude-account-switch] could not read the foreground of',
+        sessions.map((s) => s.ptyId)
+      )
     },
     onShared: (sessions) => {
-      sharedCount = sessions.filter((s) => !excluded.has(s.ptyId)).length
+      sharedCount = sessions.length
     },
     onStranded: (sessions) => {
-      strandedPtyIds = new Set(sessions.filter((s) => !excluded.has(s.ptyId)).map((s) => s.ptyId))
+      strandedPtyIds = new Set(sessions.map((s) => s.ptyId))
     }
   }).catch((error: unknown) => {
     console.warn('[claude-account-switch] session scan failed:', error)
@@ -234,14 +232,12 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
   }
   const nextAccountLabel = getClaudeAccountLabel(args.after.state, args.after.accountId)
   const sessions: ClaudeAccountSwitchPromptSessions = {
-    onAccount: (found?.onAccount ?? []).filter((session) => !excluded.has(session.ptyId)),
-    elsewhere: (found?.elsewhere ?? [])
-      .filter((session) => !excluded.has(session.ptyId))
-      .map((session) => ({
-        ...session,
-        accountLabel: getClaudeAccountLabel(args.after.state, session.accountId)
-      })),
-    cantMove: (found?.cantMove ?? []).filter((session) => !excluded.has(session.ptyId))
+    onAccount: found?.onAccount ?? [],
+    elsewhere: (found?.elsewhere ?? []).map((session) => ({
+      ...session,
+      accountLabel: getClaudeAccountLabel(args.after.state, session.accountId)
+    })),
+    cantMove: found?.cantMove ?? []
   }
   const labels = {
     previousAccountLabel: getClaudeAccountLabel(args.before.state, args.before.accountId),

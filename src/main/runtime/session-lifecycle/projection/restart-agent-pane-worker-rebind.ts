@@ -3,35 +3,34 @@
 import type { OrchestrationDb } from '../../orchestration/db/orchestration-db'
 import { rebindRestartedWorkerTerminal } from '../../orchestration/db/worker-dispatch/worker-restart-resume'
 
+type WorkerHold = { dispatchId: string; handle: string; fail: (() => void) | null }
+
 export function holdWorkerDispatchForPaneRestart(
   host: {
-    getExistingOrchestrationDb: () => OrchestrationDb | null
+    db: OrchestrationDb | null
     handleByPtyId: ReadonlyMap<string, string>
-    getOrchestrationDispatchAuthority: (
+    getAuthority: (
       h: string
     ) => { paneKey: string | null; processIncarnation: string | null; hostScope?: unknown } | null
-    getTerminalPaneKey: (h: string) => string | null
-    getTerminalProcessIncarnation: (h: string) => string | null
-    replacedPtyWorkerHolds: Map<
-      string,
-      { dispatchId: string; handle: string; fail: (() => void) | null }
-    >
+    getPaneKey: (h: string) => string | null
+    getInc: (h: string) => string | null
+    holds: Map<string, WorkerHold>
   },
   ptyId: string,
   ownPaneKey: string
 ) {
-  const db = host.getExistingOrchestrationDb()
+  const { db, holds } = host
   const oldHandle = host.handleByPtyId.get(ptyId)
   const dispatch =
     db && oldHandle ? db.getActiveDispatchForTerminal(oldHandle, ownPaneKey) : undefined
   if (!db || !oldHandle || !dispatch) {
     return { rebindAndRelease: () => true, releaseFailed: () => {} }
   }
-  const hold = { dispatchId: dispatch.id, handle: oldHandle, fail: null as (() => void) | null }
-  host.replacedPtyWorkerHolds.set(ptyId, hold)
+  const hold: WorkerHold = { dispatchId: dispatch.id, handle: oldHandle, fail: null }
+  holds.set(ptyId, hold)
   const release = (rebound: boolean): boolean => {
-    if (host.replacedPtyWorkerHolds.get(ptyId) === hold) {
-      host.replacedPtyWorkerHolds.delete(ptyId)
+    if (holds.get(ptyId) === hold) {
+      holds.delete(ptyId)
       if (!rebound) {
         hold.fail?.()
       }
@@ -41,27 +40,24 @@ export function holdWorkerDispatchForPaneRestart(
   return {
     rebindAndRelease: (newPtyId: string, createdHandle?: string): boolean => {
       const handle = createdHandle || host.handleByPtyId.get(newPtyId)
-      const auth = handle ? host.getOrchestrationDispatchAuthority(handle) : null
-      const paneKey = auth?.paneKey ?? (handle ? host.getTerminalPaneKey(handle) : null)
-      const processIncarnation =
-        auth?.processIncarnation ?? (handle ? host.getTerminalProcessIncarnation(handle) : null)
+      const auth = handle ? host.getAuthority(handle) : null
+      const paneKey = auth?.paneKey ?? (handle ? host.getPaneKey(handle) : null)
+      const inc = auth?.processIncarnation ?? (handle ? host.getInc(handle) : null)
       return release(
         Boolean(
           handle &&
           paneKey &&
-          processIncarnation &&
+          inc &&
           rebindRestartedWorkerTerminal(db, {
             dispatchId: hold.dispatchId,
             handle,
             paneKey,
-            processIncarnation,
+            processIncarnation: inc,
             ...(auth?.hostScope ? { hostScope: JSON.stringify(auth.hostScope) } : {})
           })
         )
       )
     },
-    releaseFailed: () => {
-      release(false)
-    }
+    releaseFailed: () => release(false)
   }
 }

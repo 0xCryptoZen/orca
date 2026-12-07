@@ -24,13 +24,11 @@ export type AutomaticAccountSwitchPane = {
 
 export type AutomaticAccountSwitchCut = {
   id: string
-  /** Present for native chat cuts; absent for terminal pane cuts. */
   record?: AgentSessionRecord
   subject: AutomaticAccountSwitchSubject
   cut: HostUsageLimitCut & { turnEndedAt: number }
   home: AgentSessionAccountHome
   launchedAccountId?: string
-  /** Present for terminal pane cuts so the sweep can re-check liveness and restart in place. */
   pane?: AutomaticAccountSwitchPane
 }
 

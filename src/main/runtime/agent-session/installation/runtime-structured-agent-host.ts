@@ -49,7 +49,6 @@ import type {
   AutomaticSwitchAdapter,
   AutomaticSwitchProvider
 } from '../../../providers/accounts/automatic-switch-adapter'
-import type { ClaudeAccountService } from '../../../claude-accounts/service'
 import { createClaudeTerminalSwitchBridge } from '../../terminal/recovery/claude-limited-pane-follow'
 import { resolveHostStructuredAgentLaunchEnvironment } from '../launch/structured-agent-launch-support'
 import { isWslGuestProcessAsync } from '../../../wsl/filesystem/wsl-guest-windows-drive-path'
@@ -145,17 +144,17 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
     }
     const claudeBridge = createClaudeTerminalSwitchBridge({
       getSettings: settings,
-      getClaudeAccountsSnapshot: () => this.accounts.getClaudeAccountsSnapshot(),
-      getClaudeConfigDirectory: () => this.accounts.getClaudeConfigDirectory({ runtime: 'host' }),
+      accounts: this.accounts,
       getSelectionEpoch: () => this.claudeSelectionEpoch,
       launchEnv: () => ({ ...process.env, ...this.structuredAgentLaunchEnv('claude', settings()) }),
       isWorkspaceAsleep: (w) => this.isWorktreeTerminalSleepHeld(w),
       ptysById: this.ptysById,
+      listClaudePanes: () => this.listClaudePanes(),
+      getAgentProviderSessionRows: () => this.getAgentProviderSessionRows(),
       paneKeyOfPty: (pty) => this.paneOfPty(pty).paneKey,
       getAgentStatusRowsForPane: (key) => this.getAgentStatusRowsForPane(key),
-      isHeldByAgentTeams: (id) =>
-        this.handleByPtyId.has(id) &&
-        this.claudeAgentTeams.holdsHandle(this.handleByPtyId.get(id)!),
+      handleByPtyId: this.handleByPtyId,
+      claudeAgentTeams: this.claudeAgentTeams,
       restartingPanes: this.restartingClaudePanes,
       restartedPanes: this.restartedClaudePanes,
       ptyController: this.ptyController,
@@ -219,7 +218,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
             canPrepare: selection.accountMutationIdle,
             select: (id, beforeCommit) =>
               provider === 'claude'
-                ? claudeBridge.selectClaude(selection as ClaudeAccountService, id, beforeCommit)
+                ? claudeBridge.selectClaude(selection, id, beforeCommit)
                 : selection.selectHostAccountIfIdle(id, beforeCommit)
           }
         )

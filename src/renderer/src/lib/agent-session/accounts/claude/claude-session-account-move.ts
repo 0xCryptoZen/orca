@@ -162,6 +162,8 @@ export async function findClaudeSwitchSessions(args: {
   onShared?: (sessions: ClaudeSessionMoveCandidate[]) => void
   /** Running Claude sessions no restart can move that may still be on the outgoing account. */
   onStranded?: (sessions: ClaudeSessionMoveCandidate[]) => void
+  /** Terminals already owned by another recovery path; skipped before inspection while kept for shared-session checks. */
+  excludePtyIds?: ReadonlySet<string>
 }): Promise<ClaudeSwitchSessions> {
   const found: ClaudeSwitchSessions = { onAccount: [], elsewhere: [], cantMove: [] }
   if (args.owner.kind !== 'local') {
@@ -178,6 +180,9 @@ export async function findClaudeSwitchSessions(args: {
     hooksEnabled: isAgentStatusHooksEnabledForAgent(state.settings, 'claude')
   }
   const scanned = [...localClaudePanes(state, args.owner, args.target)].flatMap((pane) => {
+    if (args.excludePtyIds?.has(pane.ptyId)) {
+      return []
+    }
     const row = scanPane(pane, scanArgs)
     return row ? [row] : []
   })

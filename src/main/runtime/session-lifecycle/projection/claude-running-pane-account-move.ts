@@ -186,7 +186,7 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
   }
 
   /** This host's own live terminals with Claude evidence: a status row, a saved record or the launch. */
-  private listClaudePanes(): ClaudePane[] {
+  protected listClaudePanes(): ClaudePane[] {
     const panes: ClaudePane[] = []
     for (const [ptyId, pty] of this.ptysById) {
       if (!pty.connected) {

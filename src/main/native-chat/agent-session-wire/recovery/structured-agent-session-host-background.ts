@@ -147,14 +147,10 @@ function beginAccountSwitch(
       },
       apply: async () => {
         for (const paneCut of auto.terminalUsageLimitCuts?.() ?? []) {
-          const floor = after.get(paneCut.subject.provider)
+          const p = paneCut.subject.provider
+          const floor = after.get(p)
           if (floor !== undefined && paneCut.cut.turnEndedAt > floor && isCurrent(paneCut)) {
-            const list = cuts.get(paneCut.subject.provider)
-            if (list) {
-              list.push(paneCut)
-            } else {
-              cuts.set(paneCut.subject.provider, [paneCut])
-            }
+            cuts.set(p, [...(cuts.get(p) ?? []), paneCut])
           }
         }
         for (const [provider, adapter] of adapters) {
