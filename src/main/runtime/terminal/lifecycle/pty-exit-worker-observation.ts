@@ -33,6 +33,18 @@ export abstract class RuntimePtyExitWorkerObservation extends RuntimePtyExitSurf
     const processIncarnation = this.getTerminalProcessIncarnation(handle)
     const fail = (): void =>
       this.observeWorkerTerminalExit(db, handle, paneKey, processIncarnation, cause, lastOutput)
+    // An in-place pane restart rebinds the Dispatch onto the replacement PTY, or runs `fail` if it cannot.
+    if (this.replacedPtyWorkerHolds.size > 0) {
+      const heldDispatch = db.getActiveDispatchForTerminal(handle, paneKey ?? undefined)
+      if (heldDispatch) {
+        for (const hold of this.replacedPtyWorkerHolds.values()) {
+          if (hold.dispatchId === heldDispatch.id) {
+            hold.fail = fail
+            return
+          }
+        }
+      }
+    }
     // Its pane is starting again where the window's restore resumes the conversation: the Dispatch waits for it.
     const respawning = options.paneRespawning && paneKey
     const dispatch = respawning ? db.getActiveDispatchForTerminal(handle, paneKey) : undefined

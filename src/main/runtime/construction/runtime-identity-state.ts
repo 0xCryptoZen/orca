@@ -238,6 +238,12 @@ export abstract class OrcaRuntimeWithRuntimeId extends RuntimeBotConstructionHoo
 
   readonly intentionalPtyStops = new TerminalIntentionalStops((...s) => this.onPtyStopSettled(...s))
 
+  /** Active worker Dispatches held across an in-place pane replacement (e.g. account switch). */
+  protected readonly replacedPtyWorkerHolds = new Map<
+    string,
+    { dispatchId: string; fail: (() => void) | null }
+  >()
+
   readonly terminalRunFacts = new TerminalRunFactsRegister()
 
   noteTerminalSpawnCommit(commit: TerminalSpawnCommit, expectedSourceBinding?: unknown): void {

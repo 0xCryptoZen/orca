@@ -3,7 +3,6 @@ import type {
   ClaudeManagedAccount,
   CodexManagedAccount
 } from '../../../shared/agent-accounts/managed-account-types'
-import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import {
   isLegacyAgentSessionAccountHome,
   type AgentSessionAccountHome
@@ -31,10 +30,14 @@ import {
   type HostUsageLimitCut
 } from '../../native-chat/agent-session-wire/recovery/structured-agent-session-usage-limit-chain'
 import { sameAccountHome } from '../../native-chat/agent-session-wire/recovery/structured-agent-session-usage-limit-relaunch'
+import { hasClaudeNonSubscriptionSettingsEnv } from './account-recovery-history'
 import { claudeRecoveryLogin } from './next-account-sign-in'
 import { hostCooldownAccountKey, selectNextHostAccount } from './next-account-resolution'
 import { hostSelectionId } from './host-account-mutation-queue'
-import type { AutomaticAccountSwitchCut } from './automatic-switch-adapter'
+import type {
+  AutomaticAccountSwitchCut,
+  AutomaticAccountSwitchSubject
+} from './automatic-switch-adapter'
 
 export type { AutomaticAccountSwitchCut }
 export type AutomaticAccountSwitchRequest = {
@@ -78,9 +81,9 @@ type Deps = {
   saveState: (patch: AccountSwitchStatePatch) => void
   rateLimits: Pick<RateLimitService, 'cachedAccountUsage'> | null
   launchEnv: () => NodeJS.ProcessEnv
-  launchHome: (record: AgentSessionRecord) => Promise<AgentSessionAccountHome | null>
+  launchHome: (cut: AutomaticAccountSwitchCut) => Promise<AgentSessionAccountHome | null>
   transcript: (
-    record: AgentSessionRecord,
+    cut: AutomaticAccountSwitchCut,
     env: NodeJS.ProcessEnv,
     assertCurrent: () => void
   ) => Promise<string | undefined>
@@ -159,7 +162,7 @@ export async function switchAccountAfterLimit(
   if (!pending.length) {
     return
   }
-  const launch = await deps.launchHome(pending[0].record)
+  const launch = await deps.launchHome(pending[0])
   if (
     !sameAutomaticSwitchSettings(provider, settings, deps.settings(), deps.lane) ||
     !launch ||
@@ -179,7 +182,11 @@ export async function switchAccountAfterLimit(
     return
   }
   const launchEnv = deps.launchEnv()
-  if (claude && CLAUDE_NON_SUBSCRIPTION_ENV.some((name) => launchEnv[name]?.trim())) {
+  if (
+    claude &&
+    (CLAUDE_NON_SUBSCRIPTION_ENV.some((name) => launchEnv[name]?.trim()) ||
+      (await hasClaudeNonSubscriptionSettingsEnv(launch.path)))
+  ) {
     return
   }
   const router = claude ? getClaudeProfileRouter() : undefined
@@ -199,12 +206,13 @@ export async function switchAccountAfterLimit(
   if (!preparing()) {
     return
   }
-  const affectedChats: { record: AgentSessionRecord; transcriptPath?: string }[] = []
+  const affectedSubjects: AutomaticAccountSwitchSubject[] = []
   try {
-    for (const { record } of affected) {
+    for (const entry of affected) {
       assertCurrent()
-      const transcriptPath = await deps.transcript(record, launchEnv, assertCurrent)
-      affectedChats.push({ record, transcriptPath })
+      const transcriptPath =
+        entry.subject.transcriptPath ?? (await deps.transcript(entry, launchEnv, assertCurrent))
+      affectedSubjects.push({ ...entry.subject, transcriptPath })
       if (!transcriptPath) {
         return
       }
@@ -216,7 +224,7 @@ export async function switchAccountAfterLimit(
       cooldowns: settings.accountCooldowns?.[provider],
       launchEnv,
       activeAccount: { id, home: launch.path, coveredBySystemDefault: covered },
-      affectedChats,
+      affectedSubjects,
       now,
       assertCurrent
     })

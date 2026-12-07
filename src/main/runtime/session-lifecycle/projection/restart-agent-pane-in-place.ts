@@ -11,6 +11,7 @@ import type { AgentSessionResumeClaim } from './agent-session-resume-claims'
 import { physicalWorkspaceOf } from '../../../../shared/workspace/identity/person-workspace-key'
 import { personWorkspacePartition } from '../../../../shared/workspace-session/teammate-homes-session-partition'
 import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-terminal-state-records'
+import { holdWorkerDispatchForPaneRestart } from './restart-agent-pane-worker-rebind'
 
 export type AgentPaneRestartRefusal =
   /** Not a live terminal of this host's own (an SSH relay or another server's pane). */
@@ -42,7 +43,11 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
    *  runs `session` and should move. A null `providerSession` starts the agent afresh. */
   async restartAgentPaneInPlace(
     ptyId: string,
-    session: { agent: TuiAgent; providerSession: AgentProviderSessionMetadata | null },
+    session: {
+      agent: TuiAgent
+      providerSession: AgentProviderSessionMetadata | null
+      prompt?: string
+    },
     stillCurrent: () => boolean | Promise<boolean> = () => true,
     beforeStop: (current: RuntimePtyWorktreeRecord) => boolean = () => true
   ): Promise<AgentPaneRestartResult> {
@@ -154,6 +159,18 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
         return refuse('busy')
       }
       let stopped = false
+      const workerHold = holdWorkerDispatchForPaneRestart(
+        {
+          getExistingOrchestrationDb: () => this.getExistingOrchestrationDb(),
+          handleByPtyId: this.handleByPtyId,
+          getOrchestrationDispatchAuthority: (h) => this.getOrchestrationDispatchAuthority(h),
+          getTerminalPaneKey: (h) => this.getTerminalPaneKey(h),
+          getTerminalProcessIncarnation: (h) => this.getTerminalProcessIncarnation(h),
+          replacedPtyWorkerHolds: this.replacedPtyWorkerHolds
+        },
+        ptyId,
+        ownPaneKey
+      )
       // Left as a slept pane is: its next view starts it afresh and resumes the conversation.
       const failedStart = async (): Promise<AgentPaneRestartResult> => {
         // A closed tab or a successor terminal owns the pane now: its saved state stays theirs.
@@ -225,10 +242,12 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
           }
         )
         if (created.tab.status === 'ready' && created.tab.ptyId) {
+          workerHold.rebindAndRelease(created.tab.ptyId, created.tab.terminal)
           return { ok: true, ptyId: created.tab.ptyId }
         }
         // A dispatched spawn may still run an agent: its share stays held, as resume's does.
         claim.settleFailure(dispatched)
+        workerHold.releaseFailed()
         return await failedStart()
       } catch (error) {
         // Admission refusing the pane (its tab closed meanwhile) proves no spawn ran.
@@ -237,7 +256,10 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
           (error.message === 'tab_not_found' || error.message === 'terminal_split_source_not_found')
         claim.settleFailure(dispatched && !refusedBeforeSpawn, error)
         console.warn('[runtime] could not restart an agent pane in place', { ptyId, error })
+        workerHold.releaseFailed()
         return stopped ? await failedStart() : { ok: false, reason: 'stop_failed' }
+      } finally {
+        workerHold.releaseFailed()
       }
     } catch (error) {
       // A throw outside the stop and create must not leave the conversation held with no terminal.

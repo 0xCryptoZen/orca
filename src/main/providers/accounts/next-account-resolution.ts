@@ -14,7 +14,7 @@ import type {
   CodexManagedAccount
 } from '../../../shared/agent-accounts/managed-account-types'
 import { getObservedAccountUsage } from '../../../shared/agent-usage/rate-limits/account-usage-observations'
-import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
+import type { AutomaticAccountSwitchSubject } from './automatic-switch-adapter'
 import { normalizeRuntimePathForComparison } from '../../../shared/file-access/cross-platform-path'
 import { memoizeStringResult } from '../../../shared/collections/string-result-cache'
 import { parseWslUncPath } from '../../../shared/file-access/wsl-paths'
@@ -63,8 +63,8 @@ function freshAccountReading(
   return reading && now - reading.updatedAt <= STALE_THRESHOLD_MS ? reading : null
 }
 
-const recoveryModelWindow = (chats: readonly { record: AgentSessionRecord }[]) =>
-  chats.some(({ record }) => /^(?:claude-)?fable(?:-|$)/i.test(record.options?.model ?? ''))
+const recoveryModelWindow = (subjects: readonly AutomaticAccountSwitchSubject[]) =>
+  subjects.some((subject) => /^(?:claude-)?fable(?:-|$)/i.test(subject.model ?? ''))
     ? 'fableWeekly'
     : undefined
 
@@ -77,7 +77,7 @@ export async function selectNextHostAccount(input: {
   cooldowns: Readonly<Record<string, number>> | undefined
   launchEnv: NodeJS.ProcessEnv
   activeAccount: { id: string | null; home: string; coveredBySystemDefault?: boolean }
-  affectedChats: readonly { record: AgentSessionRecord; transcriptPath?: string }[]
+  affectedSubjects: readonly AutomaticAccountSwitchSubject[]
   now: number
   assertCurrent?: () => void
 }): Promise<AccountCandidate | undefined> {
@@ -100,7 +100,7 @@ export async function selectNextHostAccount(input: {
   const router = provider === 'claude' ? getClaudeProfileRouter() : undefined
   const readClaudeLogin = router && claudeRecoveryLogin(router, launchEnv)
   const resolveHome = memoizeStringResult(canonicalPath, 2 * roster.length)
-  const modelWindow = recoveryModelWindow(input.affectedChats)
+  const modelWindow = recoveryModelWindow(input.affectedSubjects)
   const names = settings.managedAccountDisplayNames
 
   for (const account of candidates) {
@@ -153,7 +153,7 @@ export async function selectNextHostAccount(input: {
     if (authRejected || (await login.checkLogin?.()) !== true) {
       continue
     }
-    history ??= await readRecoveryHistory(provider, input.affectedChats, input.assertCurrent)
+    history ??= await readRecoveryHistory(provider, input.affectedSubjects, input.assertCurrent)
     if (history === 'blocked') {
       return undefined
     }

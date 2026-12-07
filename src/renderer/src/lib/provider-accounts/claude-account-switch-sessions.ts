@@ -107,6 +107,8 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
   madeElsewhere?: true
   /** What a server did with its own running sessions; absent from older servers. */
   hostMove?: ClaudeHostRunningSessionsMove
+  /** Terminals the host is already restarting itself (e.g. usage-limited panes). */
+  excludePtyIds?: readonly string[]
 }): Promise<'show-confirmation' | 'handled'> {
   const ownerKey = hostOwnerKey(args.owner)
   const toastId = hostAskToastId(ownerKey)
@@ -163,13 +165,15 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
   if (readClaudeRunningSessionsPolicy() === 'keep') {
     return 'show-confirmation'
   }
-  const { target, before, after } = args
+  const { target, before, after, excludePtyIds } = args
+  const excluded = new Set(excludePtyIds ?? [])
   // Why: terminals no pane here is bound to have no other owner; the host moves them by this window's rule.
   const unheld = moveUnheldClaudeSessions({
     target,
     before,
     after,
-    runningSessions: readClaudeRunningSessionsPolicy(args.madeElsewhere)
+    runningSessions: readClaudeRunningSessionsPolicy(args.madeElsewhere),
+    ...(excludePtyIds?.length ? { excludePtyIds } : {})
   })
   let uncheckedCount = 0
   let sharedCount = 0
@@ -227,12 +231,14 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
   }
   const nextAccountLabel = getClaudeAccountLabel(args.after.state, args.after.accountId)
   const sessions: ClaudeAccountSwitchPromptSessions = {
-    onAccount: found?.onAccount ?? [],
-    elsewhere: (found?.elsewhere ?? []).map((session) => ({
-      ...session,
-      accountLabel: getClaudeAccountLabel(args.after.state, session.accountId)
-    })),
-    cantMove: found?.cantMove ?? []
+    onAccount: (found?.onAccount ?? []).filter((session) => !excluded.has(session.ptyId)),
+    elsewhere: (found?.elsewhere ?? [])
+      .filter((session) => !excluded.has(session.ptyId))
+      .map((session) => ({
+        ...session,
+        accountLabel: getClaudeAccountLabel(args.after.state, session.accountId)
+      })),
+    cantMove: (found?.cantMove ?? []).filter((session) => !excluded.has(session.ptyId))
   }
   const labels = {
     previousAccountLabel: getClaudeAccountLabel(args.before.state, args.before.accountId),

@@ -146,6 +146,8 @@ export type ClaudeAccountSelectionChange = {
   answersAskFor?: string | null
   /** Opaque token from the Ask summary being answered so an older toast cannot answer a later switch. */
   answersAskId?: string
+  /** Terminals the host is already restarting itself (e.g. usage-limited panes resuming with continue). */
+  excludePtyIds?: readonly string[]
 }
 
 /** What a server did with its running Claude terminals when its account switched. */

@@ -64,7 +64,18 @@ function beginAccountSwitch(
     }
     const cuts = new Map<AutomaticSwitchProvider, AutomaticAccountSwitchCut[]>()
     let acquireCommit: { provider: AutomaticSwitchProvider; signal: AbortSignal } | undefined
-    const isCurrent = ({ id, record, cut }: AutomaticAccountSwitchCut) => {
+    const isCurrent = (entry: AutomaticAccountSwitchCut) => {
+      if (entry.pane) {
+        return (
+          active() &&
+          (acquireCommit?.provider !== entry.subject.provider || !acquireCommit.signal.aborted) &&
+          auto.isTerminalUsageLimitCutCurrent?.(entry) === true
+        )
+      }
+      const { id, record, cut } = entry
+      if (!record) {
+        return false
+      }
       const live = store.getRecord(id)
       return (
         active() &&
@@ -116,6 +127,12 @@ function beginAccountSwitch(
           const entry: AutomaticAccountSwitchCut = {
             id,
             record,
+            subject: {
+              provider: record.provider,
+              ...(record.options?.model ? { model: record.options.model } : {}),
+              wslDistro: record.location.wslDistro,
+              accountHome: record.accountHome
+            },
             cut: { ...cut, turnEndedAt },
             home,
             ...(accountId !== undefined ? { launchedAccountId: accountId } : {})
@@ -131,6 +148,17 @@ function beginAccountSwitch(
         }
       },
       apply: async () => {
+        for (const paneCut of auto.terminalUsageLimitCuts?.() ?? []) {
+          const floor = after.get(paneCut.subject.provider)
+          if (floor !== undefined && paneCut.cut.turnEndedAt > floor && isCurrent(paneCut)) {
+            const list = cuts.get(paneCut.subject.provider)
+            if (list) {
+              list.push(paneCut)
+            } else {
+              cuts.set(paneCut.subject.provider, [paneCut])
+            }
+          }
+        }
         for (const [provider, adapter] of adapters) {
           const currentAfter = adapter.after()
           const candidates = (cuts.get(provider) ?? []).filter(
@@ -155,6 +183,9 @@ function beginAccountSwitch(
                 : undefined
               acquireCommit = guard ? { provider, signal: guard.signal } : undefined
               try {
+                if (trigger.pane) {
+                  return isCurrent(trigger) ? await run() : undefined
+                }
                 const read = await (context.sessions.has(trigger.id)
                   ? readLoadedCut(trigger.id)
                   : readSavedUsageLimitCut(journalDatabase, trigger.id))
@@ -196,7 +227,7 @@ function beginAccountSwitch(
               until: now + (failed ? FAILURE_SKIP_MS : UNCHANGED_SKIP_MS)
             })
           }
-          if (moved && active() && isUsageLimitChatOpen(store, moved.id)) {
+          if (moved && active() && moved.record && isUsageLimitChatOpen(store, moved.id)) {
             const { id, cut } = moved
             await writeStructuredAgentSessionOrcaNote(
               host,
@@ -211,6 +242,9 @@ function beginAccountSwitch(
                 presentation: AGENT_SESSION_TURN_NOTICE_PRESENTATION
               }
             ).catch(warn)
+          }
+          if (active()) {
+            await auto.followTerminalUsageLimitCuts?.(provider, candidates).catch(warn)
           }
         }
       }

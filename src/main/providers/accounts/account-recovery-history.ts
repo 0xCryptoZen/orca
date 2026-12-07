@@ -1,10 +1,11 @@
-import { realpath } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { OrderedAccountProvider } from '../../../shared/agent-accounts/provider-account-order'
-import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import { agentSessionAccountHomePath } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import { normalizeRuntimePathForComparison } from '../../../shared/file-access/cross-platform-path'
+import { CLAUDE_NON_SUBSCRIPTION_ENV } from '../../claude/structured/lifecycle/claude-structured-acquisition-message'
 import { codexDatedRolloutRelativePath } from '../../codex/history/resume/codex-session-resume-home'
+import type { AutomaticAccountSwitchSubject } from './automatic-switch-adapter'
 
 type RecoveryHistory = 'blocked' | 'reachable' | { projects: string }
 
@@ -14,28 +15,50 @@ export async function canonicalPath(path: string): Promise<string | null> {
 
 export async function readRecoveryHistory(
   provider: OrderedAccountProvider,
-  chats: readonly { record: AgentSessionRecord; transcriptPath?: string }[],
+  subjects: readonly AutomaticAccountSwitchSubject[],
   assertCurrent?: () => void
 ): Promise<RecoveryHistory> {
   let projects: string | undefined
-  for (const { record, transcriptPath } of chats) {
+  for (const subject of subjects) {
     assertCurrent?.()
-    if (record.provider !== provider || record.location.wslDistro !== null || !transcriptPath) {
+    if (subject.provider !== provider || subject.wslDistro !== null || !subject.transcriptPath) {
       return 'blocked'
     }
     if (provider === 'claude') {
-      const home = agentSessionAccountHomePath(record.accountHome)
+      const home = agentSessionAccountHomePath(subject.accountHome ?? null)
       const root = home && (await canonicalPath(join(home, 'projects')))
       if (!root || (projects !== undefined && root !== projects)) {
         return 'blocked'
       }
       projects = root
     } else {
-      const rollout = await realpath(transcriptPath).catch(() => null)
+      const rollout = await realpath(subject.transcriptPath).catch(() => null)
       if (!rollout || !codexDatedRolloutRelativePath(resolve(rollout, '../../../..'), rollout)) {
         return 'blocked'
       }
     }
   }
   return projects ? { projects } : 'reachable'
+}
+
+/** Checks only env key names in the routed Claude folder's settings.json; never reads secret values. */
+export async function hasClaudeNonSubscriptionSettingsEnv(configDir: string): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(await readFile(join(configDir, 'settings.json'), 'utf8')) as {
+      env?: Record<string, unknown>
+    }
+    const env = parsed?.env
+    if (!env || typeof env !== 'object' || Array.isArray(env)) {
+      return false
+    }
+    return CLAUDE_NON_SUBSCRIPTION_ENV.some((name) => {
+      if (!Object.hasOwn(env, name)) {
+        return false
+      }
+      const value = env[name]
+      return typeof value === 'string' ? value.trim().length > 0 : value != null
+    })
+  } catch {
+    return false
+  }
 }

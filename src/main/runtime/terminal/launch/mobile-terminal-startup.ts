@@ -40,6 +40,8 @@ export type ResumableAgentSessionSource = {
   /** The capture's connection; undefined when the caller compared hosts itself. */
   connectionId?: string | null
   launchConfig?: SleepingAgentLaunchConfig
+  /** One-shot positional prompt appended to the resume command. */
+  prompt?: string
 }
 
 export type MobileTerminalCommand = {
@@ -97,7 +99,10 @@ export abstract class OrcaRuntimeWithResolveMobileSessionTerminalCommand extends
       isRemote: Boolean(workspace.connectionId),
       launchCwd: workspace.path
     })
-    const startupPlan = buildAgentResumeStartupPlan(resumeInputs)
+    const startupPlan = buildAgentResumeStartupPlan({
+      ...resumeInputs,
+      ...(record.prompt ? { prompt: record.prompt } : {})
+    })
     if (!startupPlan) {
       return null
     }
