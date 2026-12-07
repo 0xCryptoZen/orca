@@ -152,8 +152,6 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
       ptysById: this.ptysById,
       listClaudePanes: () => this.listClaudePanes(),
       getAgentProviderSessionRows: () => this.getAgentProviderSessionRows(),
-      subscribeAgentStatusRowChanges: (fn) => this.subscribeAgentStatusRowChanges(fn),
-      onSettingsChanged: (fn) => this.requireStore().onSettingsChanged?.(fn),
       paneKeyOfPty: (pty) => this.paneOfPty(pty).paneKey,
       getAgentStatusRowsForPane: (key) => this.getAgentStatusRowsForPane(key),
       handleByPtyId: this.handleByPtyId,
@@ -266,6 +264,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
     return {
       isEnabled: () => settings().nativeChatAutoContinueAfterUsageLimit === true,
       isAccountSwitchingEnabled: () => true,
+      subscribe: (changed) => this.requireStore().onSettingsChanged?.(changed) ?? (() => {}),
       isWorkspaceAsleep: (workspaceId, hostId) =>
         hostId === undefined
           ? this.isWorktreeTerminalSleepHeld(workspaceId)

@@ -40,8 +40,6 @@ export function createClaudeTerminalSwitchBridge(
     Omit<ClaudeLimitedPaneHost, 'attemptedCuts' | 'getCandidate' | 'isClaudeForeground'> & {
       listClaudePanes: () => readonly { pty: RuntimePtyWorktreeRecord }[]
       getAgentProviderSessionRows: () => readonly AgentStatusIpcPayload[]
-      subscribeAgentStatusRowChanges?: (listener: (paneKey: string) => void) => () => void
-      onSettingsChanged?: (listener: () => void) => (() => void) | undefined
       ptyController: Parameters<typeof readAgentPaneForeground>[0]
       onClaudeAccountSelected: (change: ClaudeAccountSelectionChange) => Promise<unknown>
     }
@@ -53,45 +51,19 @@ export function createClaudeTerminalSwitchBridge(
     isClaudeForeground: async (id) =>
       (await readAgentPaneForeground(src.ptyController, id, 'claude')) === true
   }
-  const limited = new Set<string>()
-  let watching = false
-  let seeded = false
-  const subscribe = (changed: () => void) => {
-    watching = true
-    const offA = src.onSettingsChanged?.(changed)
-    const offB = src.subscribeAgentStatusRowChanges?.((k) => {
-      const had = limited.delete(k)
-      if (src.getAgentStatusRowsForPane(k).some((r) => claudePaneLimitFact(r) !== null)) {
-        limited.add(k)
-        if (!had) {
-          changed()
-        }
-      }
-    })
-    return () => {
-      watching = seeded = false
-      limited.clear()
-      offA?.()
-      offB?.()
-    }
-  }
   const terminalUsageLimitCuts = (): Cut[] => {
     host.restartedPanes.forEach(
       (_, id) => !src.ptysById.get(id)?.connected && host.restartedPanes.delete(id)
     )
     const cur = src.getSettings()
-    const enabled = automaticAccountSwitchAfter(cur, 'claude') < Date.now()
-    if (enabled && watching && !seeded) {
-      seeded = true
-      src
-        .getAgentProviderSessionRows()
-        .forEach((r) => r.paneKey && claudePaneLimitFact(r) && limited.add(r.paneKey))
-    }
-    const active = enabled && (!watching || limited.size > 0)
-    if (!active) {
+    if (
+      automaticAccountSwitchAfter(cur, 'claude') >= Date.now() ||
+      !src.getAgentProviderSessionRows().some((r) => claudePaneLimitFact(r) !== null)
+    ) {
       host.attemptedCuts.clear()
+      return []
     }
-    const snap = active ? readSnap(host) : null
+    const snap = readSnap(host)
     if (!snap) {
       return []
     }
@@ -109,7 +81,6 @@ export function createClaudeTerminalSwitchBridge(
     return cuts
   }
   return {
-    subscribe,
     selectClaude: async (
       selection: {
         selectHostAccountIfIdle: (
