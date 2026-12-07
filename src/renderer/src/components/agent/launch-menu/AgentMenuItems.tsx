@@ -12,7 +12,10 @@ import { AgentIcon } from '@/components/agent/icons/AgentIcon'
 import { useAgentMenuShortcutLabels } from './agent-menu-shortcut-labels'
 import type { AgentPickerEntry } from '../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
-import type { NewTabAgentMenuRow } from '../../../../../shared/agent-launch/picker/agent-launch-picker-rows'
+import {
+  agentMenuRowReady,
+  type NewTabAgentMenuRow
+} from '../../../../../shared/agent-launch/picker/agent-launch-picker-rows'
 import type { AgentPickerInventorySource } from '../agent-picker-inventory-source'
 import { useTranslate } from '@/i18n/use-translate'
 import { useUiLanguageRevision } from '@/i18n/use-ui-language-revision'
@@ -47,6 +50,7 @@ function QuickLaunchAgentMenuItemsInner(props: QuickLaunchAgentMenuItemsProps): 
 
 export function ProjectedAgentMenuItems({
   disabled = false,
+  prompt,
   model,
   runLaunch,
   pickerInventory,
@@ -54,6 +58,7 @@ export function ProjectedAgentMenuItems({
   hidePickerSearch
 }: {
   disabled?: boolean
+  prompt?: string
   model: NewTabAgentMenuModel
   runLaunch: React.ComponentProps<typeof SubscribedAgentLaunchPickerMenu>['runLaunch']
   pickerInventory?: AgentPickerInventorySource
@@ -61,7 +66,7 @@ export function ProjectedAgentMenuItems({
   hidePickerSearch?: boolean
 }): React.JSX.Element {
   const t = useTranslate()
-  const shortcutLabels = useAgentMenuShortcutLabels(model)
+  const shortcutLabels = useAgentMenuShortcutLabels(prompt === undefined ? model : undefined)
   if (model.state === 'loading') {
     // Why: rows fill in once when every answer is known, instead of reshuffling under the pointer.
     return (
@@ -136,7 +141,7 @@ export function ProjectedAgentMenuItems({
               </DropdownMenuItem>
             )
           }
-          const shortcutLabel = shortcutLabels?.get(agent)
+          const shortcutLabel = agentMenuRowReady(row) ? shortcutLabels?.get(agent) : undefined
           const pendingReason = terminalPendingReason(model.terminalPending, row, t)
           const rowContent = (
             <>
