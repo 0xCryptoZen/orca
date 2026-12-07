@@ -190,7 +190,7 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
       if (kept.length > 0) {
         console.warn(
           '[claude-account-switch] could not read the foreground of',
-          kept.map((session) => session.ptyId)
+          kept.map((s) => s.ptyId)
         )
       }
     },
@@ -198,9 +198,7 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
       sharedCount = sessions.filter((s) => !excluded.has(s.ptyId)).length
     },
     onStranded: (sessions) => {
-      strandedPtyIds = new Set(
-        sessions.filter((s) => !excluded.has(s.ptyId)).map((session) => session.ptyId)
-      )
+      strandedPtyIds = new Set(sessions.filter((s) => !excluded.has(s.ptyId)).map((s) => s.ptyId))
     }
   }).catch((error: unknown) => {
     console.warn('[claude-account-switch] session scan failed:', error)

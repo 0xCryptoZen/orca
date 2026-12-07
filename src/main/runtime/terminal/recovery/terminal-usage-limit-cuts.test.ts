@@ -374,6 +374,14 @@ describe('terminal-usage-limit-cuts', () => {
       followLimitedClaudePanesWithHost(
         cuts,
         {
+          getSettings: () =>
+            ({
+              automaticAccountSwitching: true,
+              nativeChatAutoContinueAfterUsageLimit: continueAfterLimit,
+              claudeManagedAccounts: saved
+            }) as AccountSwitchSettings,
+          launchEnv: () => ({}),
+          isWorkspaceAsleep: () => false,
           getClaudeAccountsSnapshot: () => hostSnapshot,
           getClaudeConfigDirectory: () => null,
           getSelectionEpoch: () => selectionEpoch,
@@ -391,17 +399,7 @@ describe('terminal-usage-limit-cuts', () => {
             return ok ? { ok: true, ptyId: 'pty-new' } : { ok: false, reason: 'create_failed' }
           }
         },
-        {
-          getSettings: () =>
-            ({
-              automaticAccountSwitching: true,
-              claudeManagedAccounts: saved
-            }) as AccountSwitchSettings,
-          continueAfterLimit,
-          launchEnv: () => ({}),
-          isWorkspaceAsleep: () => false,
-          now: () => NOW
-        }
+        NOW
       )
 
     await runFollow(true, true)

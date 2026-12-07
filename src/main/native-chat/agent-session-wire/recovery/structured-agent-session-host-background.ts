@@ -65,22 +65,20 @@ function beginAccountSwitch(
     const cuts = new Map<AutomaticSwitchProvider, AutomaticAccountSwitchCut[]>()
     let acquireCommit: { provider: AutomaticSwitchProvider; signal: AbortSignal } | undefined
     const isCurrent = (entry: AutomaticAccountSwitchCut) => {
-      if (entry.pane) {
-        return (
-          active() &&
-          (acquireCommit?.provider !== entry.subject.provider || !acquireCommit.signal.aborted) &&
-          auto.isTerminalUsageLimitCutCurrent?.(entry) === true
-        )
-      }
-      const { id, record, cut } = entry
-      if (!record) {
+      if (
+        !active() ||
+        (acquireCommit?.provider === entry.subject.provider && acquireCommit.signal.aborted)
+      ) {
         return false
       }
-      const live = store.getRecord(id)
+      if (entry.pane) {
+        return auto.isTerminalUsageLimitCutCurrent?.(entry) === true
+      }
+      const { id, record, cut } = entry
+      const live = record ? store.getRecord(id) : null
       return (
-        active() &&
+        record !== undefined &&
         !cancelling(id, cut) &&
-        (acquireCommit?.provider !== record.provider || !acquireCommit.signal.aborted) &&
         live !== null &&
         live.provider === record.provider &&
         live.location.executionHostId === record.location.executionHostId &&

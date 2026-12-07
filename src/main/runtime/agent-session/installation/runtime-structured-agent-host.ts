@@ -144,7 +144,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
       return `${accountSources.accountWitness(provider)}:${activeCooldowns}${extra}`
     }
     const claudeBridge = createClaudeTerminalSwitchBridge({
-      settings,
+      getSettings: settings,
       getClaudeAccountsSnapshot: () => this.accounts.getClaudeAccountsSnapshot(),
       getClaudeConfigDirectory: () => this.accounts.getClaudeConfigDirectory({ runtime: 'host' }),
       getSelectionEpoch: () => this.claudeSelectionEpoch,
