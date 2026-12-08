@@ -230,7 +230,7 @@ export function rebindRestartedWorkerTerminal(
                 endpoint_incarnation = ?, host_scope = COALESCE(?, host_scope),
                 updated_at = datetime('now')
           WHERE owner_dispatch_id = ? AND ownership_state = 'owned'
-            AND release_state = 'not_requested'`
+            AND release_state IN ('not_requested', 'retained')`
       )
       .run(
         params.handle,
