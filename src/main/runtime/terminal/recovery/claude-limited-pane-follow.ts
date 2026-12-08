@@ -79,7 +79,6 @@ export function createClaudeTerminalSwitchBridge(
     Omit<ClaudeLimitedPaneHost, 'attemptedCuts' | 'getCandidate' | 'isClaudeForeground'> & {
       listClaudePanes: () => readonly { pty: RuntimePtyWorktreeRecord }[]
       getAgentProviderSessionRows: () => readonly AgentStatusIpcPayload[]
-      subscribeAgentStatusRowChanges: (listener: (paneKey: string) => void) => () => void
       ptyController: Parameters<typeof readAgentPaneForeground>[0]
       onClaudeAccountSelected: (change: mg.ClaudeAccountSelectionChange) => Promise<unknown>
     }
@@ -91,54 +90,36 @@ export function createClaudeTerminalSwitchBridge(
     isClaudeForeground: async (id) =>
       (await readAgentPaneForeground(src.ptyController, id, 'claude')) === true
   }
-  const limited = new Set<string>()
-  let rev = -1
-  let cache: { key: string; saved: unknown; cuts: Cut[] } | null = null
   const isCurrent = (c: Cut) =>
     cm.isClaudeTerminalUsageLimitCutCurrent(
       c,
       c.pane ? host.getCandidate(c.pane.ptyId) : null,
       src.isWorkspaceAsleep
     )
-  src.subscribeAgentStatusRowChanges((k) => {
-    const hit =
-      rev >= 0 && src.getAgentStatusRowsForPane(k).some((r) => cm.claudePaneLimitFact(r) !== null)
-    void (rev >= 0 && (hit ? (limited.add(k), true) : limited.delete(k)) && (rev += 1))
-  })
   const terminalUsageLimitCuts = (): Cut[] => {
     host.restartedPanes.forEach(
       (_, id) => !src.ptysById.get(id)?.connected && host.restartedPanes.delete(id)
     )
     const cur = src.getSettings()
-    const saved = cur.claudeManagedAccounts ?? []
-    if (hs.automaticAccountSwitchAfter(cur, 'claude') >= Date.now()) {
-      return (host.attemptedCuts.clear(), (cache = null), [])
-    }
-    if (rev < 0) {
-      for (const r of src.getAgentProviderSessionRows()) {
-        void (r.paneKey && cm.claudePaneLimitFact(r) && limited.add(r.paneKey))
-      }
-      rev = 0
-    }
-    const key = `${rev}:${src.getSelectionEpoch()}`
-    if (
-      limited.size &&
-      cache?.key === key &&
-      cache.saved === saved &&
-      cache.cuts.every(isCurrent)
-    ) {
-      return cache.cuts
-    }
-    const snap = limited.size ? readSnap(host) : null
+    const snap =
+      hs.automaticAccountSwitchAfter(cur, 'claude') < Date.now() &&
+      src.getAgentProviderSessionRows().some((r) => cm.claudePaneLimitFact(r) !== null)
+        ? readSnap(host)
+        : null
     if (!snap) {
-      return (host.attemptedCuts.clear(), (cache = null), [])
+      host.attemptedCuts.clear()
+      return []
     }
     const panes = src
       .listClaudePanes()
       .map(({ pty }) => host.getCandidate(pty.ptyId))
       .filter((c): c is cm.ClaudeTerminalCutCandidate => c !== null)
-    const cuts = cm.collectClaudeTerminalUsageLimitCuts(panes, saved, snap, src.isWorkspaceAsleep)
-    cache = panes.some((p) => src.isWorkspaceAsleep(p.pty.worktreeId)) ? null : { key, saved, cuts }
+    const cuts = cm.collectClaudeTerminalUsageLimitCuts(
+      panes,
+      cur.claudeManagedAccounts ?? [],
+      snap,
+      src.isWorkspaceAsleep
+    )
     const live = new Set(cuts.map((c) => sw.automaticSwitchCutIdentity(c.id, c.cut)))
     host.attemptedCuts.forEach((id) => live.has(id) || host.attemptedCuts.delete(id))
     return cuts
@@ -173,29 +154,23 @@ export function createClaudeTerminalSwitchBridge(
     },
     terminalUsageLimitCuts,
     isTerminalUsageLimitCutCurrent: isCurrent,
-    followTerminalUsageLimitCuts: async (
-      p: ad.AutomaticSwitchProvider,
-      c: readonly Cut[],
-      a?: () => boolean
-    ) => (p === 'claude' ? followLimitedClaudePanesWithHost(c, host, undefined, a) : undefined)
+    followTerminalUsageLimitCuts: async (p: ad.AutomaticSwitchProvider, c: readonly Cut[]) =>
+      p === 'claude' ? followLimitedClaudePanesWithHost(c, host) : undefined
   }
 }
 export async function followLimitedClaudePanesWithHost(
   cuts: readonly Cut[],
   host: ClaudeLimitedPaneHost,
-  now = Date.now(),
-  isActive: () => boolean = () => true
+  now = Date.now()
 ): Promise<void> {
   const keyOf = (p: NonNullable<Cut['pane']>) => `${p.worktreeId}\0${p.paneKey}`
-  const paneCuts = isActive()
-    ? cuts.filter(
-        (c) =>
-          c.pane &&
-          c.subject.provider === 'claude' &&
-          !host.attemptedCuts.has(sw.automaticSwitchCutIdentity(c.id, c.cut)) &&
-          !host.restartingPanes.has(keyOf(c.pane))
-      )
-    : []
+  const paneCuts = cuts.filter(
+    (c) =>
+      c.pane &&
+      c.subject.provider === 'claude' &&
+      !host.attemptedCuts.has(sw.automaticSwitchCutIdentity(c.id, c.cut)) &&
+      !host.restartingPanes.has(keyOf(c.pane))
+  )
   const s = host.getSettings()
   let snapEpoch = host.getSelectionEpoch()
   let snap =
@@ -221,7 +196,7 @@ export async function followLimitedClaudePanesWithHost(
     ? NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE
     : undefined
   for (const cut of paneCuts) {
-    if (!isActive() || hs.automaticAccountSwitchAfter(host.getSettings(), 'claude') >= now) {
+    if (hs.automaticAccountSwitchAfter(host.getSettings(), 'claude') >= now) {
       break
     }
     const p = cut.pane!
@@ -244,8 +219,7 @@ export async function followLimitedClaudePanesWithHost(
     host.attemptedCuts.add(cutId)
     host.restartingPanes.add(key)
     try {
-      const ok = (cur = readSnap(host)) =>
-        Boolean(isActive() && cur && canFollow(cut, host, now, cur, false))
+      const ok = (cur = readSnap(host)) => Boolean(cur && canFollow(cut, host, now, cur, false))
       const res = await host.restartInPlace(
         p.ptyId,
         { agent: 'claude', providerSession: cand.session, ...(prompt ? { prompt } : {}) },

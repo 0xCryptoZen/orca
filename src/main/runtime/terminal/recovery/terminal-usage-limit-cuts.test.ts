@@ -283,7 +283,7 @@ describe('terminal-usage-limit-cuts', () => {
     const attemptedCuts = new Set<string>()
     const restartingPanes = new Set<string>()
     const restartedPanes = new Map()
-    let [selectionEpoch, autoSwitchEnabled, snapReads, alive] = [1, true, 0, true]
+    let [selectionEpoch, autoSwitchEnabled, snapReads] = [1, true, 0]
     const runFollow = (
       continueAfterLimit: boolean,
       ok = true,
@@ -321,8 +321,7 @@ describe('terminal-usage-limit-cuts', () => {
             return ok ? { ok: true, ptyId: 'pty-new' } : { ok: false, reason: 'create_failed' }
           }
         },
-        NOW,
-        () => alive
+        NOW
       )
     await runFollow(true, true)
     expect([calls[0], restartedPanes.get('pty-new'), attemptedCuts.size]).toEqual([
@@ -353,10 +352,6 @@ describe('terminal-usage-limit-cuts', () => {
     snapReads = 0
     await runFollow(false, false, false, batch100)
     expect([snapReads, calls.length]).toEqual([0, 4])
-    attemptedCuts.clear()
-    await runFollow(false, false, false, batch100, async () => void (alive = false))
-    expect(calls).toHaveLength(5)
-    alive = true
     const destRoot = await mkdtemp(join(tmpdir(), 'orca-dest-nonsub-'))
     try {
       await writeFile(
@@ -367,7 +362,7 @@ describe('terminal-usage-limit-cuts', () => {
       saved[1] = savedAccount('acct-b', 'b@example.test', destRoot)
       snap.accounts = [snap.accounts[0], { ...saved[1], home: destRoot }]
       await runFollow(true, true)
-      expect(calls).toHaveLength(5)
+      expect(calls).toHaveLength(4)
     } finally {
       await rm(destRoot, { recursive: true, force: true })
     }
@@ -432,46 +427,5 @@ describe('terminal-usage-limit-cuts', () => {
     } finally {
       db.close()
     }
-  })
-  it('skips idle inventory/account rescans and caches persistent limited cuts', () => {
-    const p = `${acctA}/projects/repo/sess-perf.jsonl`
-    const saved = defaultSaved()
-    const snap: managed.ClaudeRateLimitAccountsState = {
-      activeAccountId: 'acct-b',
-      ...defaultHost()
-    }
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test fixture only reads pty fields used by cut candidate
-    const pty = ptyRecord({ ptyId: 'pty-perf' }) as never
-    let row: AgentStatusIpcPayload | undefined
-    let onMutate: ((paneKey: string) => void) | undefined
-    let [rowScans, ptyScans, snapReads] = [0, 0, 0]
-    const bridge = followMod.createClaudeTerminalSwitchBridge({
-      getSettings: () => testSettings({ claudeManagedAccounts: saved }),
-      launchEnv: () => ({}),
-      isWorkspaceAsleep: () => false,
-      getClaudeAccountsSnapshot: () => ((snapReads += 1), snap),
-      getClaudeConfigDirectory: () => null,
-      getSelectionEpoch: () => 1,
-      restartingPanes: new Set(),
-      restartedPanes: new Map(),
-      ptysById: new Map([['pty-perf', pty]]),
-      handleByPtyId: new Map(),
-      claudeAgentTeams: { holdsHandle: () => false },
-      paneKeyOfPty: () => 'tab-1:leaf-1',
-      getAgentStatusRowsForPane: (k) => (k === 'tab-1:leaf-1' && row ? [row] : []),
-      listClaudePanes: () => ((ptyScans += 1), [{ pty }]),
-      getAgentProviderSessionRows: () => ((rowScans += 1), row ? [row] : []),
-      subscribeAgentStatusRowChanges: (l) => ((onMutate = l), () => {}),
-      ptyController: null,
-      restartInPlace: async () => ({ ok: true, ptyId: 'pty-new' }),
-      onClaudeAccountSelected: async () => {}
-    })
-    const nCuts = () => Array.from({ length: 30 }, () => bridge.terminalUsageLimitCuts().length)
-    expect(nCuts()).toEqual(Array(30).fill(0))
-    expect([rowScans, ptyScans, snapReads]).toEqual([1, 0, 0])
-    row = claudeRow({ sessionId: 'sess-perf', transcriptPath: p })
-    onMutate!('tab-1:leaf-1')
-    expect(nCuts()).toEqual(Array(30).fill(1))
-    expect([rowScans, ptyScans, snapReads]).toEqual([1, 1, 1])
   })
 })
