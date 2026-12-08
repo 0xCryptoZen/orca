@@ -59,8 +59,7 @@ export type ClaudeLimitedPaneHost = {
   restartInPlace: (
     ptyId: string,
     session: { agent: 'claude'; providerSession: AgentProviderSessionMetadata; prompt?: string },
-    stillCurrent: () => Promise<boolean>,
-    beforeStop?: () => boolean
+    stillCurrent: () => Promise<boolean>
   ) => Promise<{ ok: true; ptyId: string } | { ok: false; reason: string }>
 }
 const readSnap = (h: Pick<ClaudeLimitedPaneHost, 'getClaudeAccountsSnapshot'>) => {
@@ -234,8 +233,7 @@ export async function followLimitedClaudePanesWithHost(
       const res = await host.restartInPlace(
         p.ptyId,
         { agent: 'claude', providerSession: cand.session, ...(prompt ? { prompt } : {}) },
-        async () => checkCut() && (await host.isClaudeForeground(p.ptyId)),
-        checkCut
+        async () => checkCut() && (await host.isClaudeForeground(p.ptyId))
       )
       if (res.ok) {
         host.attemptedCuts.delete(cutId)

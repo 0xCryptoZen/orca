@@ -163,7 +163,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
       restartingPanes: this.restartingClaudePanes,
       restartedPanes: this.restartedClaudePanes,
       ptyController: this.ptyController,
-      restartInPlace: (id, s, still, before) => this.restartAgentPaneInPlace(id, s, still, before),
+      restartInPlace: (id, s, still) => this.restartAgentPaneInPlace(id, s, still),
       onClaudeAccountSelected: (change) => this.onClaudeAccountSelected(change)
     })
     const managedAdapter = (
