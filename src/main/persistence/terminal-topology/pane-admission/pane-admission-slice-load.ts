@@ -65,7 +65,12 @@ export function loadPaneCommandSlice(
     return null
   }
   if (import.meta.env.MODE === 'e2e' || import.meta.env.MODE === 'test') {
-    verifyCachedSessionRefsIndex(session, tied.refs, () => buildFreshSessionRefsForSession(session))
+    verifyCachedSessionRefsIndex(
+      session,
+      tied.refs,
+      () => buildFreshSessionRefsForSession(session),
+      tied.orderedKeys
+    )
   }
   return loadTiedSlice(hostId, session, tied, context)
 }
