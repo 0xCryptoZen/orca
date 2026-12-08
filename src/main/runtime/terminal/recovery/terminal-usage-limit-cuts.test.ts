@@ -401,9 +401,7 @@ describe('terminal-usage-limit-cuts', () => {
               return { ok: false, reason: 'stale' }
             }
             expect(await stillCurrent()).toBe(true)
-            if (bumpEpochDuringRestart) {
-              selectionEpoch += 1
-            }
+            selectionEpoch += Number(bumpEpochDuringRestart)
             return ok ? { ok: true, ptyId: 'pty-new' } : { ok: false, reason: 'create_failed' }
           }
         },
