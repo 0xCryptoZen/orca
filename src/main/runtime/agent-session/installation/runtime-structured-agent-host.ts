@@ -125,9 +125,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
     const settings = (): AccountSwitchSettings => this.requireStore().getSettings()
     let agyHost = process.platform !== 'linux'
     if (process.platform === 'linux') {
-      void isWslGuestProcessAsync().then((wsl) => {
-        agyHost = !wsl
-      })
+      void isWslGuestProcessAsync().then((wsl) => (agyHost = !wsl))
     }
     const transcripts = new WeakMap<AgentSessionRecord, RecoveryContextCache>()
     const sources = usageLimitAccountSources({
@@ -156,6 +154,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
       ptysById: this.ptysById,
       listClaudePanes: () => this.listClaudePanes(),
       getAgentProviderSessionRows: () => this.getAgentProviderSessionRows(),
+      subscribeAgentStatusRowChanges: this.subscribeAgentStatusRowChanges,
       paneKeyOfPty: (pty) => this.paneOfPty(pty).paneKey,
       getAgentStatusRowsForPane: (key) => this.getAgentStatusRowsForPane(key),
       handleByPtyId: this.handleByPtyId,

@@ -45,15 +45,17 @@ export async function hasClaudeNonSubscriptionSettingsEnv(configDir: string): Pr
   try {
     const parsed: unknown = JSON.parse(await readFile(join(configDir, 'settings.json'), 'utf8'))
     const env = parsed && typeof parsed === 'object' && 'env' in parsed ? parsed.env : null
-    if (!env || typeof env !== 'object' || Array.isArray(env)) {
-      return false
-    }
-    return CLAUDE_NON_SUBSCRIPTION_ENV.some((k) => {
-      const v: unknown = Object.hasOwn(env, k)
-        ? Object.getOwnPropertyDescriptor(env, k)?.value
-        : null
-      return typeof v === 'string' ? v.trim().length > 0 : v != null
-    })
+    return Boolean(
+      env &&
+      typeof env === 'object' &&
+      !Array.isArray(env) &&
+      CLAUDE_NON_SUBSCRIPTION_ENV.some((k) => {
+        const v: unknown = Object.hasOwn(env, k)
+          ? Object.getOwnPropertyDescriptor(env, k)?.value
+          : null
+        return typeof v === 'string' ? v.trim().length > 0 : v != null
+      })
+    )
   } catch {
     return false
   }

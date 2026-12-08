@@ -263,15 +263,14 @@ export async function switchAccountAfterLimit(
           deps.saveState(recorded)
           rollback = () => {
             const latest = deps.settings()
-            const restore = restoreAutomaticAccountSwitchProviderMap
             if (latest.accountCooldowns?.[provider] === recorded.accountCooldowns?.[provider]) {
               deps.saveState({
-                accountCooldowns: restore(
+                accountCooldowns: restoreAutomaticAccountSwitchProviderMap(
                   latest.accountCooldowns,
                   provider,
                   before.accountCooldowns?.[provider]
                 ),
-                automaticAccountSwitchHandledCuts: restore(
+                automaticAccountSwitchHandledCuts: restoreAutomaticAccountSwitchProviderMap(
                   latest.automaticAccountSwitchHandledCuts,
                   provider,
                   before.automaticAccountSwitchHandledCuts?.[provider]

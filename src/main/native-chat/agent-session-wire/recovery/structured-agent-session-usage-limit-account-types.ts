@@ -11,7 +11,8 @@ export type UsageLimitAccountSwitching = {
   isTerminalUsageLimitCutCurrent?: (cut: AutomaticAccountSwitchCut) => boolean
   followTerminalUsageLimitCuts?: (
     provider: AutomaticSwitchProvider,
-    cuts: readonly AutomaticAccountSwitchCut[]
+    cuts: readonly AutomaticAccountSwitchCut[],
+    isActive?: () => boolean
   ) => Promise<void>
 }
 

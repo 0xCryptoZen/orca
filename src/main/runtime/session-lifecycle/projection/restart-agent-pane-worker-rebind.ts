@@ -25,8 +25,7 @@ export function holdWorkerDispatchForPaneRestart(host: {
   if (db?.findActiveRemoteAttachmentForPane(ownPaneKey)) {
     return null
   }
-  const leaf = host.getLeafHandle()
-  const ptyH = host.handleByPtyId.get(ptyId)
+  const [leaf, ptyH] = [host.getLeafHandle(), host.handleByPtyId.get(ptyId)]
   const dispatch =
     db && (leaf ?? ptyH) ? db.getActiveDispatchForTerminal((leaf ?? ptyH)!, ownPaneKey) : undefined
   if (!db || !dispatch) {
@@ -40,10 +39,7 @@ export function holdWorkerDispatchForPaneRestart(host: {
   }
   holds.set(ptyId, hold)
   const release = (ok: boolean): boolean => {
-    if (holds.get(ptyId) === hold) {
-      holds.delete(ptyId)
-      void (!ok && hold.fail?.())
-    }
+    void (holds.get(ptyId) === hold && (holds.delete(ptyId), !ok && hold.fail?.()))
     return ok
   }
   return {
@@ -52,6 +48,7 @@ export function holdWorkerDispatchForPaneRestart(host: {
       const a = h ? host.getAuthority(h) : null
       const pk = a?.paneKey ?? (h ? host.getPaneKey(h) : null)
       const inc = a?.processIncarnation ?? (h ? host.getInc(h) : null)
+      const hostScope = a?.hostScope ? JSON.stringify(a.hostScope) : undefined
       return release(
         Boolean(
           h &&
@@ -62,7 +59,7 @@ export function holdWorkerDispatchForPaneRestart(host: {
             handle: h,
             paneKey: pk,
             processIncarnation: inc,
-            ...(a?.hostScope ? { hostScope: JSON.stringify(a.hostScope) } : {})
+            ...(hostScope ? { hostScope } : {})
           })
         )
       )
