@@ -33,7 +33,8 @@ import {
   clearStructuredAgentSessionSendChain,
   enqueueChainedSend,
   shouldChainStructuredAgentSessionSend,
-  trackStructuredAgentSessionSendChain
+  trackStructuredAgentSessionSendChain,
+  type ChainedSendControls
 } from './structured-agent-session-upload-queue'
 import {
   beginSend,
@@ -49,12 +50,15 @@ import {
 } from './structured-agent-session-send-runtime'
 // Bound live sends independently of ordinary in-memory input; only exact host facts reconcile it.
 
-const reservations = new Map<string, { stop: () => void; drop: () => void; retry?: () => void }>()
+const reservations = new Map<
+  string,
+  ChainedSendControls & { stop: (reason?: 'dismiss' | 'stop') => void; drop: () => void }
+>()
 
 export const retryStructuredAgentSessionPendingSend = (clientMessageId: string): void =>
   reservations.get(clientMessageId)?.retry?.()
 export const dismissStructuredAgentSessionPendingSend = (clientMessageId: string): void =>
-  reservations.get(clientMessageId)?.drop()
+  reservations.get(clientMessageId)?.stop('dismiss')
 
 /** Reserve one chat send; chains behind any in-flight send in FIFO order, and returns null while a hold blocks sends. */
 export function sendStructuredAgentSessionMessage(
@@ -64,15 +68,11 @@ export function sendStructuredAgentSessionMessage(
     const reservation = createSendReservation(
       input.prepareAttachments ? { ...input, uploadState: 'uploading' } : input
     )
-    if (!reservation) {
-      return null
+    if (reservation) {
+      enqueueChainedSend(input, reservation, (controls) =>
+        Object.assign(reservations.get(reservation.clientMessageId) ?? {}, controls)
+      )
     }
-    enqueueChainedSend(input, reservation, (retry) => {
-      const handle = reservations.get(reservation.clientMessageId)
-      if (handle) {
-        handle.retry = retry
-      }
-    })
     return reservation
   }
   const entry = takeStructuredAgentSessionSendSlot(input)
@@ -124,34 +124,35 @@ function createSendReservation(
     }
   }, STRUCTURED_AGENT_SESSION_SEND_BUDGET_MS)
   const release = (): void => {
+    reservations.get(entry.clientMessageId)?.cancel?.('drop')
     clearTimeout(deadline)
     if (held()) {
       updateStructuredAgentSessionPendingSend(entry.sessionId, entry.clientMessageId, null)
       settleReservation('dropped')
     }
   }
+  const failHeld = (notice: string | null, reason?: 'dismiss' | 'stop'): void => {
+    const current = held()
+    if (!current) {
+      return
+    }
+    if (reason) {
+      reservations.get(entry.clientMessageId)?.cancel?.(reason)
+    }
+    clearTimeout(deadline)
+    handBack(current, null)
+    if (notice !== null) {
+      publishStructuredAgentSessionSends(entry.sessionId, { notice })
+    }
+    settleReservation('returned')
+  }
   reservations.set(entry.clientMessageId, {
-    stop: () => {
-      const current = held()
-      if (current) {
-        clearTimeout(deadline)
-        handBack(current, null)
-        settleReservation('returned')
-      }
-    },
+    stop: (reason = 'stop') => failHeld(null, reason),
     drop: release
   })
   return {
     clientMessageId: entry.clientMessageId,
-    fail: (notice) => {
-      const current = held()
-      if (current) {
-        clearTimeout(deadline)
-        handBack(current, null)
-        publishStructuredAgentSessionSends(entry.sessionId, { notice })
-        settleReservation('returned')
-      }
-    },
+    fail: (notice) => failHeld(notice),
     outcome,
     active: () => held() !== undefined,
     legacy: () => clearTimeout(deadline),
@@ -267,8 +268,7 @@ export function stopStructuredAgentSessionSends(sessionId: string): void {
     const runtime = runtimes.get(entry.clientMessageId)
     if (!runtime) {
       reservations.get(entry.clientMessageId)?.stop()
-    }
-    if (runtime && !entry.issued) {
+    } else if (!entry.issued) {
       runtime.abort.abort()
       handBack(entry, null)
     }
@@ -279,8 +279,8 @@ export function dropStructuredAgentSessionSends(sessionId: string): void {
   for (const entry of getStructuredAgentSessionPendingSends(sessionId)) {
     const runtime = runtimes.get(entry.clientMessageId)
     reservations.get(entry.clientMessageId)?.drop()
-    runtime?.abort.abort()
     if (runtime) {
+      runtime.abort.abort()
       runtime.activity.settle(false)
       clearTimeout(runtime.deadline)
       runtimes.delete(entry.clientMessageId)

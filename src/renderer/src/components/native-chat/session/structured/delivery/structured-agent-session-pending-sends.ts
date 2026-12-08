@@ -19,8 +19,10 @@ export type StructuredAgentSessionPendingSend = {
   usageLimitContinuationOfTurnItemId?: string
   /** Only sending is live work; settled content stays until the host records it or the chat closes. */
   phase: 'sending' | 'recorded' | 'unconfirmed'
-  /** Waiting on staged attachment uploads (its own or an earlier send's) before dispatching. */
+  /** Waiting on this send's staged attachment uploads before dispatching. */
   uploadState?: 'uploading' | 'failed'
+  /** Why an upload failed, when more specific than the generic failure notice. */
+  uploadFailureReason?: 'stalled'
   /** A read past this acknowledgement supersedes the echo even when its row is off-page. */
   recordedCursor?: AgentJournalCursor
   /** Captured placement only, never evidence that the host received this input. */
@@ -104,12 +106,6 @@ export function getStructuredAgentSessionPendingSends(
 
 export function structuredAgentSessionSendsWatched(sessionId: string): boolean {
   return (sessions.get(sessionId)?.listeners.size ?? 0) > 0
-}
-
-export function structuredAgentSessionHasUploadWaitingSend(sessionId: string): boolean {
-  return getStructuredAgentSessionPendingSends(sessionId).some(
-    (entry) => entry.phase === 'sending' && entry.uploadState !== undefined
-  )
 }
 
 export function structuredAgentSessionSendOut(sessionId: string): boolean {
