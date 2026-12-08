@@ -5,30 +5,12 @@ import type { AutomaticAccountSwitchSkipReason } from './automatic-switch-reason
 
 export type AutomaticSwitchProvider = AgentSessionRecord['provider']
 
-export type AutomaticAccountSwitchSubject = {
-  provider: AutomaticSwitchProvider
-  model?: string
-  wslDistro: string | null
-  accountHome: AgentSessionAccountHome | null | undefined
-  transcriptPath?: string
-}
-
 export type AutomaticAccountSwitchCut = {
   id: string
-  record?: AgentSessionRecord
-  subject: AutomaticAccountSwitchSubject
+  record: AgentSessionRecord
   cut: HostUsageLimitCut & { turnEndedAt: number }
   home: AgentSessionAccountHome
   launchedAccountId?: string
-  pane?: {
-    ptyId: string
-    worktreeId: string
-    paneKey: string
-    incarnationId: string | null
-    stateStartedAt: number
-    sessionId: string
-    transcriptPath: string
-  }
 }
 
 export type HostAutomaticAccountSwitchRequest = {

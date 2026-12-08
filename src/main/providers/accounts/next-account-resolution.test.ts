@@ -8,6 +8,7 @@ import { getDefaultSettings } from '../../../shared/orca-profiles/constants'
 import { installClaudeProfileRouter } from '../../claude-accounts/profiles/routing/claude-profile-installed-router'
 import { ClaudeProfileRouter } from '../../claude-accounts/profiles/routing/claude-profile-router'
 import { claudeStateFile } from '../../claude-accounts/sign-in/claude-account-folder'
+import { agentSessionRecordFixture } from '../../native-chat/testing/agent-session-record-test-fixture'
 import {
   hostCooldownAccountKey,
   resolveNextHostAccount,
@@ -108,9 +109,10 @@ it('selects later accounts in order wrapping around, honors cooldowns and fresh 
     async ({ homeOf, transcriptPath, settings }) => {
       const affected = [
         {
-          provider: 'claude' as const,
-          wslDistro: null,
-          accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('b') },
+          record: agentSessionRecordFixture({
+            sessionId: 'cut-chat',
+            accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('b') }
+          }),
           transcriptPath
         }
       ]
@@ -123,7 +125,7 @@ it('selects later accounts in order wrapping around, honors cooldowns and fresh 
           cooldowns: undefined,
           launchEnv: {},
           activeAccount: { id: 'b', home: homeOf('b') },
-          affectedSubjects: affected,
+          affectedChats: affected,
           now: NOW
         })
       ).resolves.toMatchObject({ id: 'c' })
@@ -137,7 +139,7 @@ it('selects later accounts in order wrapping around, honors cooldowns and fresh 
           cooldowns: { c: NOW + HOUR },
           launchEnv: {},
           activeAccount: { id: 'b', home: homeOf('b') },
-          affectedSubjects: affected,
+          affectedChats: affected,
           now: NOW
         })
       ).resolves.toMatchObject({ id: 'a' })
@@ -154,7 +156,7 @@ it('selects later accounts in order wrapping around, honors cooldowns and fresh 
           cooldowns: undefined,
           launchEnv: {},
           activeAccount: { id: 'b', home: homeOf('b') },
-          affectedSubjects: affected,
+          affectedChats: affected,
           now: NOW
         })
       ).resolves.toMatchObject({ id: 'a' })
@@ -170,7 +172,7 @@ it('selects later accounts in order wrapping around, honors cooldowns and fresh 
           cooldowns: undefined,
           launchEnv: {},
           activeAccount: { id: 'b', home: homeOf('b') },
-          affectedSubjects: affected,
+          affectedChats: affected,
           now: NOW
         })
       ).resolves.toMatchObject({ id: 'c' })
@@ -201,12 +203,13 @@ it('skips a candidate sharing System default quota and applies Fable veto only t
           cooldowns,
           launchEnv: {},
           activeAccount: { id: 'covered', home: systemHome, coveredBySystemDefault: true },
-          affectedSubjects: [
+          affectedChats: [
             {
-              provider: 'claude',
-              model,
-              wslDistro: null,
-              accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: systemHome },
+              record: agentSessionRecordFixture({
+                sessionId: 'cut-chat',
+                accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: systemHome },
+                options: { model }
+              }),
               transcriptPath
             }
           ],
@@ -228,12 +231,13 @@ it('skips a candidate sharing System default quota and applies Fable veto only t
           cooldowns,
           launchEnv: {},
           activeAccount: { id: 'next', home: join(systemHome, '..', 'next') },
-          affectedSubjects: [
+          affectedChats: [
             {
-              provider: 'claude',
-              model: 'claude-sonnet',
-              wslDistro: null,
-              accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: systemHome },
+              record: agentSessionRecordFixture({
+                sessionId: 'cut-next',
+                accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: systemHome },
+                options: { model: 'claude-sonnet' }
+              }),
               transcriptPath
             }
           ],
@@ -252,9 +256,10 @@ it('skips paused destinations, still switches away from a paused active account,
     async ({ homeOf, transcriptPath, settings }) => {
       const affected = [
         {
-          provider: 'claude' as const,
-          wslDistro: null,
-          accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('b') },
+          record: agentSessionRecordFixture({
+            sessionId: 'cut-paused',
+            accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('b') }
+          }),
           transcriptPath
         }
       ]
@@ -266,7 +271,7 @@ it('skips paused destinations, still switches away from a paused active account,
           cooldowns: undefined,
           launchEnv: {},
           activeAccount: { id: 'b', home: homeOf('b') },
-          affectedSubjects: affected,
+          affectedChats: affected,
           now: NOW
         })
 
@@ -292,11 +297,12 @@ it('skips paused destinations, still switches away from a paused active account,
         cooldowns: undefined,
         launchEnv: {},
         activeAccount: { id: 'only', home: homeOf('only') },
-        affectedSubjects: [
+        affectedChats: [
           {
-            provider: 'claude',
-            wslDistro: null,
-            accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('only') },
+            record: agentSessionRecordFixture({
+              sessionId: 'cut-only',
+              accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('only') }
+            }),
             transcriptPath
           }
         ],
@@ -337,11 +343,12 @@ it('never picks a signed-out account, however old the sign-in verdict, until it 
           cooldowns: undefined,
           launchEnv: {},
           activeAccount: { id: 'b', home: homeOf('b') },
-          affectedSubjects: [
+          affectedChats: [
             {
-              provider: 'claude',
-              wslDistro: null,
-              accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('b') },
+              record: agentSessionRecordFixture({
+                sessionId: 'cut-signed-out',
+                accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('b') }
+              }),
               transcriptPath
             }
           ],
@@ -430,11 +437,12 @@ it.each(skipCases)(
         cooldowns,
         launchEnv: {},
         activeAccount: { id: 'a', home: homeOf('a') },
-        affectedSubjects: [
+        affectedChats: [
           {
-            provider: 'claude',
-            wslDistro: null,
-            accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('a') },
+            record: agentSessionRecordFixture({
+              sessionId: 'cut-reason',
+              accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: homeOf('a') }
+            }),
             transcriptPath: missingTranscript ? undefined : transcriptPath
           }
         ],

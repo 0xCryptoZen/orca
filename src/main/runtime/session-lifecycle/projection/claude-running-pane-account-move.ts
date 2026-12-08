@@ -38,15 +38,15 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
   private claudePanePlans: Promise<unknown> = Promise.resolve()
   private claudePaneRestarts: Promise<unknown> = Promise.resolve()
   /** Panes queued or mid-restart; their new terminal takes whatever account is selected then. */
-  protected readonly restartingClaudePanes = new Set<string>()
+  private readonly restartingClaudePanes = new Set<string>()
   /** Panes this host restarted, until their own status row names the conversation again. */
-  protected readonly restartedClaudePanes = new Map<
+  private readonly restartedClaudePanes = new Map<
     string,
     /** `undefined`: switches kept landing while it restarted, so its account is unknown. */
     { session: AgentProviderSessionMetadata; accountId: string | null | undefined }
   >()
   /** Bumped by every switch, so a restart can tell its spawn may have read another selection. */
-  protected claudeSelectionEpoch = 0
+  private claudeSelectionEpoch = 0
   /** The last switch that left panes running under Ask, for its answer to restart them. */
   private askedClaudeMove: AskedClaudeMove | undefined
   /** Counts the switches that moved the host's account: a plan from before the latest opens no Ask. */
@@ -131,9 +131,8 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
     const canRestartPtyIds = new Set<string>()
     let notMoved = 0
     let canRestart = 0
-    const skipped = new Set([...heldPtyIds, ...(change.excludePtyIds ?? [])])
     for (const pane of panes) {
-      if ((onlyPtyIds && !onlyPtyIds.has(pane.pty.ptyId)) || skipped.has(pane.pty.ptyId)) {
+      if (onlyPtyIds && !onlyPtyIds.has(pane.pty.ptyId)) {
         continue
       }
       const folder = resolveHostClaudePaneFolder(
@@ -143,10 +142,11 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
         host,
         process.platform
       )
+      const onOutgoing = isClaudePaneOnAccount(folder, fromAccountId, host)
       // The renderer's rule: an unread folder or session may be on the outgoing account.
-      const onOutgoing =
-        !pane.session || !folder || isClaudePaneOnAccount(folder, fromAccountId, host)
-      if (folder?.kind === 'own-folder' || !onOutgoing) {
+      const mayBeOnOutgoing = !pane.session || !folder || onOutgoing
+      // A window that holds the pane moves it itself.
+      if (heldPtyIds.has(pane.pty.ptyId) || folder?.kind === 'own-folder' || !mayBeOnOutgoing) {
         continue
       }
       const running = await readAgentPaneForeground(this.ptyController, pane.pty.ptyId, 'claude')
@@ -186,7 +186,7 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
   }
 
   /** This host's own live terminals with Claude evidence: a status row, a saved record or the launch. */
-  protected listClaudePanes(): ClaudePane[] {
+  private listClaudePanes(): ClaudePane[] {
     const panes: ClaudePane[] = []
     for (const [ptyId, pty] of this.ptysById) {
       if (!pty.connected) {

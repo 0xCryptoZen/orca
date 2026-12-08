@@ -53,7 +53,7 @@ import type {
   AutomaticSwitchAdapter,
   AutomaticSwitchProvider
 } from '../../../providers/accounts/automatic-switch-adapter'
-import { createClaudeTerminalSwitchBridge } from '../../terminal/recovery/claude-limited-pane-follow'
+import { selectClaudeAndMoveTerminals } from '../../session-lifecycle/projection/claude-automatic-account-select'
 import { resolveHostStructuredAgentLaunchEnvironment } from '../launch/structured-agent-launch-support'
 import { isWslGuestProcessAsync } from '../../../wsl/filesystem/wsl-guest-windows-drive-path'
 
@@ -125,7 +125,9 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
     const settings = (): AccountSwitchSettings => this.requireStore().getSettings()
     let agyHost = process.platform !== 'linux'
     if (process.platform === 'linux') {
-      void isWslGuestProcessAsync().then((wsl) => (agyHost = !wsl))
+      void isWslGuestProcessAsync().then((wsl) => {
+        agyHost = !wsl
+      })
     }
     const transcripts = new WeakMap<AgentSessionRecord, RecoveryContextCache>()
     const sources = usageLimitAccountSources({
@@ -144,28 +146,6 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
         .map(([key]) => key)
         .sort()
         .join(',')}${extra}`
-    const claudeBridge = createClaudeTerminalSwitchBridge({
-      getSettings: settings,
-      getClaudeAccountsSnapshot: () => this.accounts.getClaudeAccountsSnapshot(),
-      getClaudeConfigDirectory: () => this.accounts.getClaudeConfigDirectory({ runtime: 'host' }),
-      getSelectionEpoch: () => this.claudeSelectionEpoch,
-      launchEnv: () => ({ ...process.env, ...this.structuredAgentLaunchEnv('claude', settings()) }),
-      isWorkspaceAsleep: (w) => this.isWorktreeTerminalSleepHeld(w),
-      ptysById: this.ptysById,
-      getAgentProviderSessionRows: () => this.getAgentProviderSessionRows(),
-      subscribeAgentStatusRowChanges: this.subscribeAgentStatusRowChanges,
-      getPtyRecordForPaneKey: (key) => this.getPtyRecordForPaneKey(key),
-      getAgentRowsForProviderSession: (a, s) => this.getAgentRowsForProviderSession(a, s),
-      paneKeyOfPty: (pty) => this.paneOfPty(pty).paneKey,
-      getAgentStatusRowsForPane: (key) => this.getAgentStatusRowsForPane(key),
-      handleByPtyId: this.handleByPtyId,
-      claudeAgentTeams: this.claudeAgentTeams,
-      restartingPanes: this.restartingClaudePanes,
-      restartedPanes: this.restartedClaudePanes,
-      ptyController: this.ptyController,
-      restartInPlace: (id, s, still) => this.restartAgentPaneInPlace(id, s, still),
-      onClaudeAccountSelected: (change) => this.onClaudeAccountSelected(change)
-    })
     const managedAdapter = (
       provider: OrderedAccountProvider,
       label: string
@@ -197,17 +177,12 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
               ...process.env,
               ...this.structuredAgentLaunchEnv(provider, settings())
             }),
-            launchHome: (cut) =>
-              cut.record
-                ? this.resolveStructuredAgentLaunchAccountHome(cut.record, 'identity')
-                : this.resolveStructuredAgentAccountHome(provider, 'read').catch(() => null),
-            transcript: async (cut, env, assertCurrent) => {
-              if (!cut.record) {
-                return cut.subject.transcriptPath
-              }
-              const cache = transcripts.get(cut.record) ?? {}
-              transcripts.set(cut.record, cache)
-              const recovery = await rec.structuredSessionRecoveryOptions(cut.record, env, {
+            launchHome: (record) =>
+              this.resolveStructuredAgentLaunchAccountHome(record, 'identity'),
+            transcript: async (record, env, assertCurrent) => {
+              const cache = transcripts.get(record) ?? {}
+              transcripts.set(record, cache)
+              const recovery = await rec.structuredSessionRecoveryOptions(record, env, {
                 cache,
                 resolveWorkspacePath: async (id) =>
                   (await this.resolveRuntimeFileTarget(`id:${id}`)).worktree.path,
@@ -218,7 +193,15 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
             canPrepare: selection.accountMutationIdle,
             select: (id, beforeCommit) =>
               provider === 'claude'
-                ? claudeBridge.selectClaude(selection, id, beforeCommit)
+                ? selectClaudeAndMoveTerminals(
+                    {
+                      getClaudeAccountsSnapshot: () => this.accounts.getClaudeAccountsSnapshot(),
+                      onClaudeAccountSelected: (change) => this.onClaudeAccountSelected(change)
+                    },
+                    selection,
+                    id,
+                    beforeCommit
+                  )
                 : selection.selectHostAccountIfIdle(id, beforeCommit)
           }
         )
@@ -272,7 +255,6 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
           ? this.isWorktreeTerminalSleepHeld(workspaceId)
           : this.terminalSleepStateByHostWorktree.has(hostSleepKey(hostId, workspaceId)),
       automaticSwitchAdapters,
-      ...claudeBridge,
       ...accountSources
     }
   }

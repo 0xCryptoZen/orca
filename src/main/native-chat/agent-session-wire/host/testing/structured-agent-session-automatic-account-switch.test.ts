@@ -193,6 +193,13 @@ it('switches immediately on a chain-0 cut with unknown destination, never re-fir
     expect(switchPlannerCalls).toBe(1)
     launchEnv = {}
     now += 300_001
+    // A routed folder whose settings.json points Claude at another endpoint is skipped too.
+    const routedSettings = join(home.path, 'settings.json')
+    await writeFile(routedSettings, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://x' } }))
+    await host.usageLimitContinue.tick()
+    expect(switches).toEqual([])
+    await rm(routedSettings)
+    now += 300_001
 
     // Busy account mutation or lost race before/after saveState: rolls back persisted cooldown.
     accountQueueIdle = false
@@ -707,15 +714,9 @@ it('writes one in-place Orca reason notice per skip reason, revises in place whe
       () => true,
       () => {}
     )
-    const subject = {
-      provider: realRecord.provider,
-      wslDistro: realRecord.location.wslDistro,
-      accountHome: realRecord.accountHome
-    }
     const cutBad = {
       id: SESSION,
       record: realRecord,
-      subject,
       home,
       cut: {
         chain: 0 as const,
@@ -728,7 +729,6 @@ it('writes one in-place Orca reason notice per skip reason, revises in place whe
     const cutGood = {
       id: SESSION,
       record: realRecord,
-      subject,
       home,
       cut: {
         chain: 0 as const,

@@ -65,21 +65,12 @@ function beginAccountSwitch(
     }
     const cuts = new Map<AutomaticSwitchProvider, AutomaticAccountSwitchCut[]>()
     let acquireCommit: { provider: AutomaticSwitchProvider; signal: AbortSignal } | undefined
-    const isCurrent = (entry: AutomaticAccountSwitchCut) => {
-      if (
-        !active() ||
-        (acquireCommit?.provider === entry.subject.provider && acquireCommit.signal.aborted)
-      ) {
-        return false
-      }
-      if (entry.pane) {
-        return auto.isTerminalUsageLimitCutCurrent?.(entry) === true
-      }
-      const { id, record, cut } = entry
-      const live = record ? store.getRecord(id) : null
+    const isCurrent = ({ id, record, cut }: AutomaticAccountSwitchCut) => {
+      const live = store.getRecord(id)
       return (
-        record !== undefined &&
+        active() &&
         !cancelling(id, cut) &&
+        (acquireCommit?.provider !== record.provider || !acquireCommit.signal.aborted) &&
         live !== null &&
         live.provider === record.provider &&
         live.location.executionHostId === record.location.executionHostId &&
@@ -127,12 +118,6 @@ function beginAccountSwitch(
           const entry: AutomaticAccountSwitchCut = {
             id,
             record,
-            subject: {
-              provider: record.provider,
-              ...(record.options?.model ? { model: record.options.model } : {}),
-              wslDistro: record.location.wslDistro,
-              accountHome: record.accountHome
-            },
             cut: { ...cut, turnEndedAt },
             home,
             ...(accountId !== undefined ? { launchedAccountId: accountId } : {})
@@ -148,13 +133,6 @@ function beginAccountSwitch(
         }
       },
       apply: async () => {
-        for (const paneCut of auto.terminalUsageLimitCuts?.() ?? []) {
-          const p = paneCut.subject.provider
-          const floor = after.get(p)
-          if (floor !== undefined && paneCut.cut.turnEndedAt > floor && isCurrent(paneCut)) {
-            ;(cuts.get(p) ?? cuts.set(p, []).get(p)!).push(paneCut)
-          }
-        }
         await notes.flush(active)
         for (const [provider, adapter] of adapters) {
           const currentAfter = adapter.after()
@@ -180,9 +158,6 @@ function beginAccountSwitch(
                 : undefined
               acquireCommit = guard ? { provider, signal: guard.signal } : undefined
               try {
-                if (trigger.pane) {
-                  return isCurrent(trigger) ? await run() : undefined
-                }
                 const read = await (context.sessions.has(trigger.id)
                   ? readLoadedCut(trigger.id)
                   : readSavedUsageLimitCut(journalDatabase, trigger.id))
@@ -218,7 +193,7 @@ function beginAccountSwitch(
             })
           const moved = result && !('reasons' in result) ? result : undefined
           const canNote = (cut: AutomaticAccountSwitchCut) =>
-            Boolean(cut.record) && cut.cut.turnEndedAt > adapter.after() && isCurrent(cut)
+            cut.cut.turnEndedAt > adapter.after() && isCurrent(cut)
           const wroteReasons =
             result && 'reasons' in result && active()
               ? await notes.writeResult(result, adapter.label, canNote)
@@ -237,9 +212,6 @@ function beginAccountSwitch(
               stamp,
               until: now + (failed ? FAILURE_SKIP_MS : UNCHANGED_SKIP_MS)
             })
-          }
-          if (active()) {
-            await auto.followTerminalUsageLimitCuts?.(provider, candidates, active).catch(warn)
           }
         }
       }

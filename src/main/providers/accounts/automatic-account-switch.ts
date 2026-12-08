@@ -3,6 +3,7 @@ import type {
   ClaudeManagedAccount,
   CodexManagedAccount
 } from '../../../shared/agent-accounts/managed-account-types'
+import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import {
   isLegacyAgentSessionAccountHome,
   type AgentSessionAccountHome
@@ -36,8 +37,7 @@ import { hostCooldownAccountKey, resolveNextHostAccount } from './next-account-r
 import { hostSelectionId } from './host-account-mutation-queue'
 import type {
   AutomaticAccountSwitchCut,
-  AutomaticAccountSwitchResult,
-  AutomaticAccountSwitchSubject
+  AutomaticAccountSwitchResult
 } from './automatic-switch-adapter'
 import { otherHostAccountsSkipReason } from './automatic-switch-reason'
 
@@ -83,9 +83,9 @@ type Deps = {
   saveState: (patch: AccountSwitchStatePatch) => void
   rateLimits: Pick<RateLimitService, 'cachedAccountUsage'> | null
   launchEnv: () => NodeJS.ProcessEnv
-  launchHome: (cut: AutomaticAccountSwitchCut) => Promise<AgentSessionAccountHome | null>
+  launchHome: (record: AgentSessionRecord) => Promise<AgentSessionAccountHome | null>
   transcript: (
-    cut: AutomaticAccountSwitchCut,
+    record: AgentSessionRecord,
     env: NodeJS.ProcessEnv,
     assertCurrent: () => void
   ) => Promise<string | undefined>
@@ -161,7 +161,7 @@ export async function switchAccountAfterLimit(
   if (!pending.length) {
     return
   }
-  const launch = await deps.launchHome(pending[0])
+  const launch = await deps.launchHome(pending[0].record)
   if (
     !sameAutomaticSwitchSettings(provider, settings, deps.settings(), deps.lane) ||
     !launch ||
@@ -204,13 +204,12 @@ export async function switchAccountAfterLimit(
   if (!preparing()) {
     return
   }
-  const affectedSubjects: AutomaticAccountSwitchSubject[] = []
+  const affectedChats: { record: AgentSessionRecord; transcriptPath?: string }[] = []
   try {
-    for (const entry of affected) {
+    for (const { record } of affected) {
       assertCurrent()
-      const transcriptPath =
-        entry.subject.transcriptPath ?? (await deps.transcript(entry, launchEnv, assertCurrent))
-      affectedSubjects.push({ ...entry.subject, transcriptPath })
+      const transcriptPath = await deps.transcript(record, launchEnv, assertCurrent)
+      affectedChats.push({ record, transcriptPath })
       if (!transcriptPath) {
         return { reasons: affected.map((cut) => ({ cut, reason: 'history-cannot-move' })) }
       }
@@ -222,7 +221,7 @@ export async function switchAccountAfterLimit(
       cooldowns: settings.accountCooldowns?.[provider],
       launchEnv,
       activeAccount: { id, home: launch.path, coveredBySystemDefault: covered },
-      affectedSubjects,
+      affectedChats,
       now,
       assertCurrent
     })

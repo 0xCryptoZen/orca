@@ -107,8 +107,6 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
   madeElsewhere?: true
   /** What a server did with its own running sessions; absent from older servers. */
   hostMove?: ClaudeHostRunningSessionsMove
-  /** Terminals the host is already restarting itself (e.g. usage-limited panes). */
-  excludePtyIds?: readonly string[]
 }): Promise<'show-confirmation' | 'handled'> {
   const ownerKey = hostOwnerKey(args.owner)
   const toastId = hostAskToastId(ownerKey)
@@ -165,15 +163,13 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
   if (readClaudeRunningSessionsPolicy() === 'keep') {
     return 'show-confirmation'
   }
-  const { target, before, after, excludePtyIds } = args
-  const excluded = new Set(excludePtyIds ?? [])
+  const { target, before, after } = args
   // Why: terminals no pane here is bound to have no other owner; the host moves them by this window's rule.
   const unheld = moveUnheldClaudeSessions({
     target,
     before,
     after,
-    runningSessions: readClaudeRunningSessionsPolicy(args.madeElsewhere),
-    ...(excludePtyIds?.length ? { excludePtyIds } : {})
+    runningSessions: readClaudeRunningSessionsPolicy(args.madeElsewhere)
   })
   let uncheckedCount = 0
   let sharedCount = 0
@@ -184,19 +180,18 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
     fromAccountId,
     toAccountId,
     host,
-    ...(excluded.size > 0 ? { excludePtyIds: excluded } : {}),
     onUnchecked: (sessions) => {
       uncheckedCount = sessions.length
       console.warn(
         '[claude-account-switch] could not read the foreground of',
-        sessions.map((s) => s.ptyId)
+        sessions.map((session) => session.ptyId)
       )
     },
     onShared: (sessions) => {
       sharedCount = sessions.length
     },
     onStranded: (sessions) => {
-      strandedPtyIds = new Set(sessions.map((s) => s.ptyId))
+      strandedPtyIds = new Set(sessions.map((session) => session.ptyId))
     }
   }).catch((error: unknown) => {
     console.warn('[claude-account-switch] session scan failed:', error)

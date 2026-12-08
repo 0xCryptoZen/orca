@@ -204,11 +204,6 @@ async function createAgyHarness(
     return {
       id,
       record,
-      subject: {
-        provider: record.provider,
-        wslDistro: record.location.wslDistro,
-        accountHome: record.accountHome
-      },
       home,
       cut: {
         chain: 0,
@@ -223,7 +218,7 @@ async function createAgyHarness(
     switchAntigravityAfterLimit(
       {
         provider: 'antigravity',
-        hostId: cuts[0].record!.location.executionHostId,
+        hostId: cuts[0].record.location.executionHostId,
         cuts,
         isCurrent: () => true,
         commitAtCut: async (_, run) => run()

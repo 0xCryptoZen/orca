@@ -1,19 +1,11 @@
 import type { ProviderRateLimits } from '../../../../shared/agent-usage/rate-limits/rate-limit-types'
 import type {
-  AutomaticAccountSwitchCut,
   AutomaticSwitchAdapter,
   AutomaticSwitchProvider
 } from '../../../providers/accounts/automatic-switch-adapter'
 
 export type UsageLimitAccountSwitching = {
   automaticSwitchAdapters?: ReadonlyMap<AutomaticSwitchProvider, AutomaticSwitchAdapter>
-  terminalUsageLimitCuts?: () => readonly AutomaticAccountSwitchCut[]
-  isTerminalUsageLimitCutCurrent?: (cut: AutomaticAccountSwitchCut) => boolean
-  followTerminalUsageLimitCuts?: (
-    provider: AutomaticSwitchProvider,
-    cuts: readonly AutomaticAccountSwitchCut[],
-    active?: () => boolean
-  ) => Promise<void>
 }
 
 export type UsageLimitAccountUsage = {

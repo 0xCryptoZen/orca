@@ -16,7 +16,7 @@ import type {
 import { getObservedAccountUsage } from '../../../shared/agent-usage/rate-limits/account-usage-observations'
 import type { ProviderRateLimits } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 import { isCodexUsageSignInRequired } from '../../../shared/agent-accounts/codex/codex-auth-errors'
-import type { AutomaticAccountSwitchSubject } from './automatic-switch-adapter'
+import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import { normalizeRuntimePathForComparison } from '../../../shared/file-access/cross-platform-path'
 import { memoizeStringResult } from '../../../shared/collections/string-result-cache'
 import { parseWslUncPath } from '../../../shared/file-access/wsl-paths'
@@ -81,8 +81,8 @@ function readingNeedsSignIn(
     : reading.status === 'error' && failure !== 'stale-token' && isCodexUsageSignInRequired(reading)
 }
 
-const recoveryModelWindow = (subjects: readonly AutomaticAccountSwitchSubject[]) =>
-  subjects.some((subject) => /^(?:claude-)?fable(?:-|$)/i.test(subject.model ?? ''))
+const recoveryModelWindow = (chats: readonly { record: AgentSessionRecord }[]) =>
+  chats.some(({ record }) => /^(?:claude-)?fable(?:-|$)/i.test(record.options?.model ?? ''))
     ? 'fableWeekly'
     : undefined
 
@@ -100,7 +100,7 @@ export async function resolveNextHostAccount(input: {
   cooldowns: Readonly<Record<string, number>> | undefined
   launchEnv: NodeJS.ProcessEnv
   activeAccount: { id: string | null; home: string; coveredBySystemDefault?: boolean }
-  affectedSubjects: readonly AutomaticAccountSwitchSubject[]
+  affectedChats: readonly { record: AgentSessionRecord; transcriptPath?: string }[]
   now: number
   assertCurrent?: () => void
 }): Promise<NextHostAccountResolution> {
@@ -123,7 +123,7 @@ export async function resolveNextHostAccount(input: {
   const router = provider === 'claude' ? getClaudeProfileRouter() : undefined
   const readClaudeLogin = router && claudeRecoveryLogin(router, launchEnv)
   const resolveHome = memoizeStringResult(canonicalPath, 2 * roster.length)
-  const modelWindow = recoveryModelWindow(input.affectedSubjects)
+  const modelWindow = recoveryModelWindow(input.affectedChats)
   const names = settings.managedAccountDisplayNames
   const flags = { historyBlocked: false, coolingDown: false, notSignedIn: false, paused: false }
 
@@ -187,7 +187,7 @@ export async function resolveNextHostAccount(input: {
       flags.notSignedIn = true
       continue
     }
-    history ??= await readRecoveryHistory(provider, input.affectedSubjects, input.assertCurrent)
+    history ??= await readRecoveryHistory(provider, input.affectedChats, input.assertCurrent)
     if (history === 'blocked') {
       return { reason: 'history-cannot-move' }
     }
