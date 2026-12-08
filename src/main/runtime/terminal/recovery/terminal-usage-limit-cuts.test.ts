@@ -283,7 +283,7 @@ describe('terminal-usage-limit-cuts', () => {
     const attemptedCuts = new Set<string>()
     const restartingPanes = new Set<string>()
     const restartedPanes = new Map()
-    let [selectionEpoch, autoSwitchEnabled, snapReads] = [1, true, 0]
+    let [selectionEpoch, autoSwitchEnabled, snapReads, alive] = [1, true, 0, true]
     const runFollow = (
       continueAfterLimit: boolean,
       ok = true,
@@ -321,7 +321,8 @@ describe('terminal-usage-limit-cuts', () => {
             return ok ? { ok: true, ptyId: 'pty-new' } : { ok: false, reason: 'create_failed' }
           }
         },
-        NOW
+        NOW,
+        () => alive
       )
     await runFollow(true, true)
     expect([calls[0], restartedPanes.get('pty-new'), attemptedCuts.size]).toEqual([
@@ -343,6 +344,13 @@ describe('terminal-usage-limit-cuts', () => {
     })
     expect(calls).toHaveLength(4)
     autoSwitchEnabled = true
+    attemptedCuts.clear()
+    await runFollow(false, false, false, batch, async (still) => {
+      const pending = still()
+      alive = await ((alive = false), pending)
+    })
+    expect([alive, calls.length]).toEqual([false, 5])
+    alive = true
     const batch100 = Array.from({ length: 100 }, (_, i) => ({
       ...cuts[0],
       id: `terminal:wt-1:tab-${i}:leaf-1`,
@@ -351,7 +359,7 @@ describe('terminal-usage-limit-cuts', () => {
     batch100.forEach((c) => attemptedCuts.add(autoSw.automaticSwitchCutIdentity(c.id, c.cut)))
     snapReads = 0
     await runFollow(false, false, false, batch100)
-    expect([snapReads, calls.length]).toEqual([0, 4])
+    expect([snapReads, calls.length]).toEqual([0, 5])
     const destRoot = await mkdtemp(join(tmpdir(), 'orca-dest-nonsub-'))
     try {
       await writeFile(
@@ -362,10 +370,54 @@ describe('terminal-usage-limit-cuts', () => {
       saved[1] = savedAccount('acct-b', 'b@example.test', destRoot)
       snap.accounts = [snap.accounts[0], { ...saved[1], home: destRoot }]
       await runFollow(true, true)
-      expect(calls).toHaveLength(4)
+      expect(calls).toHaveLength(5)
     } finally {
       await rm(destRoot, { recursive: true, force: true })
     }
+  })
+  it('sweeps only limited panes from row mutations and recounts shared-session holders', () => {
+    const snap = { activeAccountId: 'acct-b', ...defaultHost() }
+    const rows = new Map<string, AgentStatusIpcPayload>()
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: fixture reads only cut-candidate pty fields
+    const ptys = new Map(['p1', 'p2'].map((k) => [k, ptyRecord({ ptyId: k }) as never]))
+    let [rowScans, snapReads, onMutate] = [0, 0, (k: string): void => void k]
+    const bridge = followMod.createClaudeTerminalSwitchBridge({
+      getSettings: () => testSettings({ claudeManagedAccounts: defaultSaved() }),
+      launchEnv: () => ({}),
+      isWorkspaceAsleep: () => false,
+      getClaudeAccountsSnapshot: () => ((snapReads += 1), snap),
+      getClaudeConfigDirectory: () => null,
+      getSelectionEpoch: () => 1,
+      restartingPanes: new Set(),
+      restartedPanes: new Map(),
+      ptysById: ptys,
+      handleByPtyId: new Map(),
+      claudeAgentTeams: { holdsHandle: () => false },
+      paneKeyOfPty: (pty) => pty.ptyId,
+      getAgentStatusRowsForPane: (k) => (rows.has(k) ? [rows.get(k)!] : []),
+      getAgentProviderSessionRows: () => ((rowScans += 1), [...rows.values()]),
+      subscribeAgentStatusRowChanges: (l) => ((onMutate = l), () => {}),
+      getPtyRecordForPaneKey: (k) => ptys.get(k) ?? null,
+      getAgentRowsForProviderSession: (_, s) =>
+        [...rows.values()].filter((r) => r.providerSession?.id === s.id),
+      ptyController: null,
+      restartInPlace: async () => ({ ok: true, ptyId: 'pty-new' }),
+      onClaudeAccountSelected: async () => {}
+    })
+    const sweep = (n = 1) => Array.from({ length: n }, () => bridge.terminalUsageLimitCuts().length)
+    const setRow = (k: string, sessionId: string, limited = false) => {
+      const row = claudeRow({ sessionId, transcriptPath: `${acctA}/projects/repo/s.jsonl` })
+      rows.set(k, { ...row, paneKey: k, ...(limited ? {} : { mainAgent: undefined }) })
+      onMutate(k)
+    }
+    expect(sweep(30)).toEqual(Array(30).fill(0))
+    setRow('p1', 'sess-perf', true)
+    setRow('p2', 'sess-perf')
+    expect(sweep()).toEqual([0])
+    setRow('p2', 'sess-other')
+    expect(sweep(30)).toEqual(Array(30).fill(1))
+    setRow('p1', 'sess-perf')
+    expect([...sweep(), rowScans, snapReads]).toEqual([0, 1, 31])
   })
   it('holds an active worker Dispatch across leaf/pty handles and rebinds retained (--keep-open) resources while keeping them retained', () => {
     const db = new OrchestrationDb(':memory:')

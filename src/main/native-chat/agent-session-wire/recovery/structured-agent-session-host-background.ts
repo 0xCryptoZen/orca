@@ -239,7 +239,7 @@ function beginAccountSwitch(
             })
           }
           if (active()) {
-            await auto.followTerminalUsageLimitCuts?.(provider, candidates).catch(warn)
+            await auto.followTerminalUsageLimitCuts?.(provider, candidates, active).catch(warn)
           }
         }
       }

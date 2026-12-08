@@ -77,8 +77,13 @@ const canFollow = (
 export function createClaudeTerminalSwitchBridge(
   src: Parameters<typeof cm.readClaudeTerminalCutCandidate>[0] &
     Omit<ClaudeLimitedPaneHost, 'attemptedCuts' | 'getCandidate' | 'isClaudeForeground'> & {
-      listClaudePanes: () => readonly { pty: RuntimePtyWorktreeRecord }[]
       getAgentProviderSessionRows: () => readonly AgentStatusIpcPayload[]
+      subscribeAgentStatusRowChanges: (listener: (paneKey: string) => void) => () => void
+      getPtyRecordForPaneKey: (paneKey: string) => RuntimePtyWorktreeRecord | null
+      getAgentRowsForProviderSession: (
+        agent: 'claude',
+        session: AgentProviderSessionMetadata
+      ) => readonly AgentStatusIpcPayload[]
       ptyController: Parameters<typeof readAgentPaneForeground>[0]
       onClaudeAccountSelected: (change: mg.ClaudeAccountSelectionChange) => Promise<unknown>
     }
@@ -96,26 +101,39 @@ export function createClaudeTerminalSwitchBridge(
       c.pane ? host.getCandidate(c.pane.ptyId) : null,
       src.isWorkspaceAsleep
     )
+  // Limited panes come from row mutations, so a sweep never inventories every row or terminal.
+  const limited = new Set<string>()
+  let seeded = false
+  const isLimited = (k: string) =>
+    src.getAgentStatusRowsForPane(k).some((r) => cm.claudePaneLimitFact(r) !== null)
+  src.subscribeAgentStatusRowChanges(
+    (k) => void (seeded && (isLimited(k) ? limited.add(k) : limited.delete(k)))
+  )
+  const paneOf = (k: string) => {
+    const pty = src.restartingPanes.has(k) ? null : src.getPtyRecordForPaneKey(k)
+    return pty?.connected ? host.getCandidate(pty.ptyId) : null
+  }
   const terminalUsageLimitCuts = (): Cut[] => {
     host.restartedPanes.forEach(
       (_, id) => !src.ptysById.get(id)?.connected && host.restartedPanes.delete(id)
     )
     const cur = src.getSettings()
-    const snap =
-      hs.automaticAccountSwitchAfter(cur, 'claude') < Date.now() &&
-      src.getAgentProviderSessionRows().some((r) => cm.claudePaneLimitFact(r) !== null)
-        ? readSnap(host)
-        : null
+    const on = hs.automaticAccountSwitchAfter(cur, 'claude') < Date.now()
+    for (const r of on && !seeded ? src.getAgentProviderSessionRows() : []) {
+      void (cm.claudePaneLimitFact(r) && limited.add(r.paneKey))
+    }
+    seeded ||= on
+    const panes = on ? [...limited].flatMap((k) => paneOf(k) ?? []) : []
+    const snap = panes.length ? readSnap(host) : null
     if (!snap) {
       host.attemptedCuts.clear()
       return []
     }
-    const panes = src
-      .listClaudePanes()
-      .map(({ pty }) => host.getCandidate(pty.ptyId))
-      .filter((c): c is cm.ClaudeTerminalCutCandidate => c !== null)
+    const mates = panes.flatMap((p) =>
+      p.session ? src.getAgentRowsForProviderSession('claude', p.session).map((r) => r.paneKey) : []
+    )
     const cuts = cm.collectClaudeTerminalUsageLimitCuts(
-      panes,
+      [...new Set(mates)].flatMap((k) => paneOf(k) ?? []),
       cur.claudeManagedAccounts ?? [],
       snap,
       src.isWorkspaceAsleep
@@ -154,14 +172,18 @@ export function createClaudeTerminalSwitchBridge(
     },
     terminalUsageLimitCuts,
     isTerminalUsageLimitCutCurrent: isCurrent,
-    followTerminalUsageLimitCuts: async (p: ad.AutomaticSwitchProvider, c: readonly Cut[]) =>
-      p === 'claude' ? followLimitedClaudePanesWithHost(c, host) : undefined
+    followTerminalUsageLimitCuts: async (
+      p: ad.AutomaticSwitchProvider,
+      c: readonly Cut[],
+      active?: () => boolean
+    ) => (p === 'claude' ? followLimitedClaudePanesWithHost(c, host, undefined, active) : undefined)
   }
 }
 export async function followLimitedClaudePanesWithHost(
   cuts: readonly Cut[],
   host: ClaudeLimitedPaneHost,
-  now = Date.now()
+  now = Date.now(),
+  active: () => boolean = () => true
 ): Promise<void> {
   const keyOf = (p: NonNullable<Cut['pane']>) => `${p.worktreeId}\0${p.paneKey}`
   const paneCuts = cuts.filter(
@@ -196,7 +218,7 @@ export async function followLimitedClaudePanesWithHost(
     ? NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE
     : undefined
   for (const cut of paneCuts) {
-    if (hs.automaticAccountSwitchAfter(host.getSettings(), 'claude') >= now) {
+    if (!active() || hs.automaticAccountSwitchAfter(host.getSettings(), 'claude') >= now) {
       break
     }
     const p = cut.pane!
@@ -212,7 +234,8 @@ export async function followLimitedClaudePanesWithHost(
       !cand?.session ||
       !snap ||
       !canFollow(cut, host, now, snap, true, cand) ||
-      (isLegacyAgentSessionAccountHome(cut.home) && (await nonSub(cut.home.path)))
+      (isLegacyAgentSessionAccountHome(cut.home) && (await nonSub(cut.home.path))) ||
+      !active()
     ) {
       continue
     }
@@ -223,7 +246,7 @@ export async function followLimitedClaudePanesWithHost(
       const res = await host.restartInPlace(
         p.ptyId,
         { agent: 'claude', providerSession: cand.session, ...(prompt ? { prompt } : {}) },
-        async () => ok() && (await host.isClaudeForeground(p.ptyId))
+        async () => ok() && (await host.isClaudeForeground(p.ptyId)) && active()
       )
       if (res.ok) {
         host.attemptedCuts.delete(cutId)
