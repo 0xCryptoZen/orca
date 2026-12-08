@@ -8,6 +8,7 @@ import {
   type WslMoveRefusalCode,
   type WslMoveResult
 } from '../../../../shared/wsl-move/wsl-move-driver-types'
+import { withUserAskSettled } from './wsl-move-orchestrator-user-ask'
 import type {
   WslMoveOrchestratorParkReason,
   WslMoveOrchestratorRecord,
@@ -181,9 +182,9 @@ export function withWslMoveOrchestratorState(
   record: WslMoveOrchestratorRecord,
   state: WslMoveOrchestratorState,
   now: number,
-  changes: Partial<Pick<WslMoveOrchestratorRecord, 'attempts' | 'appVersion'>> = {}
+  changes: Partial<Pick<WslMoveOrchestratorRecord, 'attempts' | 'appVersion' | 'userAsked'>> = {}
 ): WslMoveOrchestratorRecord {
-  return { ...record, ...changes, state, updatedAt: now }
+  return withUserAskSettled({ ...record, ...changes, state, updatedAt: now })
 }
 
 /** A done distro whose wait (if any) is over; unchanged when it was not waiting. */

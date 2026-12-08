@@ -84,6 +84,8 @@ export type WslMoveOrchestratorRecord = {
   /** The build that counted `attempts`; a new build may try again. */
   appVersion: string
   updatedAt: number
+  /** The user's Retry asked for this move; a later wake that resumes it still starts it as theirs. */
+  userAsked?: true
 }
 
 /** What the user asked of a distro's move from its status line or its move prompt. */

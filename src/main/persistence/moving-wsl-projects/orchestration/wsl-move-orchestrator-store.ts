@@ -89,7 +89,9 @@ const recordSchema = lazyZodSchema(() =>
     state: stateSchema,
     attempts: z.number().int().nonnegative(),
     appVersion: z.string(),
-    updatedAt: z.number()
+    updatedAt: z.number(),
+    // Telemetry only; lenient, so a bad value reads as absent rather than dropping the record.
+    userAsked: z.literal(true).optional().catch(undefined)
   })
 )
 

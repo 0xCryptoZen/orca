@@ -66,7 +66,11 @@ export function applyWslMoveUserAction(
   if (action === 'decline') {
     return applyWslMoveReleasedByUser(record, now, 'not-asked')
   }
-  return withWslMoveOrchestratorState(record, { kind: 'pending' }, now, { attempts: 0, appVersion })
+  return withWslMoveOrchestratorState(record, { kind: 'pending' }, now, {
+    attempts: 0,
+    appVersion,
+    userAsked: true
+  })
 }
 
 /** "Don't ask again" outlives every later event; only the user's Move or Retry clears it. */
